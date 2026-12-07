@@ -560,12 +560,6 @@ class ExamService:
     @staticmethod
     def assign_students(db: Session, exam_id: int, student_ids: list[int], user: User) -> list[ExamAssignment]:
         exam = ExamService.get_by_id(db, exam_id, user)
-        if exam.status == "draft":
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot assign students to a draft exam")
-        if exam.status == "completed":
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot assign students to a completed exam")
-        if exam.status == "cancelled":
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot assign students to a cancelled exam")
         # Teachers may only assign students from their own institution;
         # otherwise any student ID on the platform could be pulled in.
         if user.role == "teacher":
@@ -583,40 +577,42 @@ class ExamService:
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You can only assign students from your own institution.",
                 )
-        # Check student conflicts
-        conflict_students = []
-        for sid in student_ids:
-            # A student who already has this exam is no clash; they are skipped below.
-            if any(c["exam_id"] != exam_id for c in ExamService.check_student_conflicts(db, sid, exam.start_time, exam.end_time)):
-                conflict_students.append(sid)
-        if conflict_students:
-            conflict_names = db.query(User).filter(User.id.in_(conflict_students)).all()
-            names = ", ".join(u.name for u in conflict_names)
+        assignments = ExamService.add_assignments(db, exam, student_ids, user.id)
+        db.commit()
+        for a in assignments:
+            db.refresh(a)
+        return assignments
+
+    @staticmethod
+    def clashing_students(db: Session, exam: Exam, student_ids: list[int]) -> list[int]:
+        """Those with another exam during this one."""
+        return [
+            sid for sid in student_ids
+            if any(c["exam_id"] != exam.id for c in ExamService.check_student_conflicts(db, sid, exam.start_time, exam.end_time))
+        ]
+
+    @staticmethod
+    def add_assignments(db: Session, exam: Exam, student_ids: list[int], assigned_by: int) -> list[ExamAssignment]:
+        """Give the exam to the students who do not have it yet and tell them.
+        Refuses the whole list if one of them has another exam then. Who may be
+        assigned is the caller's check, and so is the commit."""
+        if exam.status in ("draft", "completed", "cancelled"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot assign students to a {exam.status} exam")
+        # A student who already has this exam is no clash and needs nothing.
+        have = {sid for (sid,) in db.query(ExamAssignment.student_id).filter(
+            ExamAssignment.exam_id == exam.id, ExamAssignment.student_id.in_(student_ids)).all()}
+        students = db.query(User).filter(User.id.in_(set(student_ids) - have), User.role == "student").order_by(User.id).all()
+        clashing = set(ExamService.clashing_students(db, exam, [s.id for s in students]))
+        if clashing:
+            names = ", ".join(s.name for s in students if s.id in clashing)
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Cannot assign. The following students already have an exam during this time slot: {names}"
             )
-        existing_ids = {
-            a.student_id
-            for a in db.query(ExamAssignment).filter(
-                ExamAssignment.exam_id == exam_id,
-                ExamAssignment.student_id.in_(student_ids),
-            ).all()
-        }
-        assignments = []
-        for sid in student_ids:
-            if sid in existing_ids:
-                continue
-            student = db.query(User).filter(User.id == sid, User.role == "student").first()
-            if not student:
-                continue
-            assignment = ExamAssignment(exam_id=exam_id, student_id=sid, assigned_by=user.id)
-            db.add(assignment)
-            assignments.append(assignment)
+        assignments = [ExamAssignment(exam_id=exam.id, student_id=s.id, assigned_by=assigned_by) for s in students]
+        db.add_all(assignments)
+        db.flush()
         notices.exam_assigned(db, exam, [a.student_id for a in assignments])
-        db.commit()
-        for a in assignments:
-            db.refresh(a)
         return assignments
 
     @staticmethod

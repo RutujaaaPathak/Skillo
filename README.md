@@ -1,4 +1,4 @@
-# Skilio
+# Skillo
 
 ### AI-Powered Intelligent Assessment & Academic Integrity Platform
 
@@ -6,11 +6,11 @@
 
 <p align="center"><em>▶ Click the image to watch the 20-second launch video</em></p>
 
-Skilio is a next-generation examination and assessment platform designed to ensure secure, fair, and adaptive evaluations in the age of Artificial Intelligence.
+Skillo is a next-generation examination and assessment platform designed to ensure secure, fair, and adaptive evaluations in the age of Artificial Intelligence.
 
-Traditional online examination systems struggle to detect modern cheating methods such as AI-generated answers, second-device usage, and answer replication. Skilio addresses these challenges through AI-powered proctoring, behavioral analytics, adaptive testing, voice-based understanding verification, and real-time paper generation.
+Traditional online examination systems struggle to detect modern cheating methods such as AI-generated answers, second-device usage, and answer replication. Skillo addresses these challenges through AI-powered proctoring, behavioral analytics, adaptive testing, voice-based understanding verification, and real-time paper generation.
 
-Rather than simply evaluating answers, Skilio focuses on assessing genuine understanding, skills, and academic integrity.
+Rather than simply evaluating answers, Skillo focuses on assessing genuine understanding, skills, and academic integrity.
 
 ---
 
@@ -26,7 +26,7 @@ Current examination platforms can detect tab switching and basic suspicious beha
 * Lack of conceptual understanding
 * Question paper leaks
 
-Skilio aims to solve these challenges through intelligent assessment and verification mechanisms.
+Skillo aims to solve these challenges through intelligent assessment and verification mechanisms.
 
 ---
 
@@ -84,22 +84,22 @@ Skilio aims to solve these challenges through intelligent assessment and verific
 * Teachers create classes with unique 6-character codes.
 * Students join classes using the code.
 * Assign exams to entire classes at once.
-* Future members auto-receive assigned exams.
+* Choose whether students who join later get the exam too.
+* Students with another exam at that time are named, so nobody is double-booked.
 
 ### Evaluation & Reports
 
-* Teacher evaluation dashboard with submission queue.
-* Per-question marking workspace with AI-suggested marks.
-* Final review with analytics (score distribution, topic/difficulty/Bloom's analysis).
-* Publish results workflow — students see results only after publishing.
-* Comprehensive reports with CSV export.
+* Mark written answers question by question, with suggested marks.
+* See each exam's results as a class list.
+* Choose when students see their result: right away, or once you publish it.
+* Choose what they can look back at: the score, their answers, or the correct answers too.
+* Reports show how the class and each topic are doing, and download as an Excel file.
 
 ### Syllabus Management
 
-* Organize topics by subject, unit, and chapter.
-* Mark topics as completed manually.
-* Subject coverage heatmap with per-unit progress tracking.
-* Learning outcomes management.
+* Organize topics by subject, unit, and chapter, or import a whole syllabus at once.
+* See which topics have no questions, or only a few, and generate questions for them.
+* Tick topics as taught, with progress for each unit.
 
 ### Teacher Control Room
 
@@ -157,7 +157,6 @@ To run the tests on PostgreSQL, set `TEST_DATABASE_URL` to an empty database who
 ### AI & ML
 
 * OpenAI / LLM integration (AI question generation, equivalent variants)
-* AI-suggested evaluation marks with confidence scoring
 * Behavioral analytics models
 * BlazeFace face detection (TensorFlow.js)
 * Gaze estimation algorithms
@@ -189,7 +188,12 @@ To build a secure, intelligent, and future-ready assessment ecosystem that evalu
 
 ## Team
 
-Developed as part of an innovation project focused on reimagining digital examinations for the AI era.
+Developed for an International Hackathon FARAWAY 2026 .
+* Harsh gahankar (lead) -> Frontend and UI/IX developer
+* Aanchal Jain -> Frontend Developer
+* Shrey Ruparel -> AI/ML engineer 
+* Rutuja Pathak -> Backend Developer
+* Omkar Wayal -> Backend Developer and Deployment Expert
 
 ---
 

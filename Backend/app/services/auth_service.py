@@ -918,6 +918,7 @@ class AuthService:
             )
 
         from sqlalchemy.exc import IntegrityError
+        from app.models.class_group import ClassMember
         from app.models.device import Device
         from app.models.exam import ExamAssignment
         from app.models.exam_message import ExamMessage
@@ -928,6 +929,7 @@ class AuthService:
             # A student's own exam records go with the account (sessions,
             # answers and proctor events follow through ON DELETE CASCADE).
             db.query(ExamAssignment).filter(ExamAssignment.student_id == user.id).delete(synchronize_session=False)
+            db.query(ClassMember).filter(ClassMember.student_id == user.id).delete(synchronize_session=False)
             db.query(Device).filter(Device.user_id == user.id).delete(synchronize_session=False)
             # Questions they asked during exams, and the answers to them.
             db.query(ExamMessage).filter(ExamMessage.student_id == user.id).delete(synchronize_session=False)
@@ -940,7 +942,7 @@ class AuthService:
             db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="This account still owns exams or questions. Ask an administrator to transfer or remove them first.",
+                detail="This account still owns exams, questions or classes. Ask an administrator to transfer or remove them first.",
             )
         AuditService.log("account_deleted", user_id=user.id)
         return {"message": "Account deleted successfully."}

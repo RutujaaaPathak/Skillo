@@ -23,6 +23,7 @@ from app.core.logging_config import setup_logging
 from app.core.rate_limiter import limiter
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.database import engine, Base
+from app.routes.classes import router as classes_router
 from app.routes.marking import router as marking_router
 from app.routes.results import router as results_router
 from app.routes.reports import router as reports_router
@@ -141,6 +142,7 @@ app.include_router(webauthn_router, prefix="/api")
 app.include_router(syllabus_router, prefix="/api")
 app.include_router(security_router, prefix="/api")
 app.include_router(marking_router, prefix="/api")
+app.include_router(classes_router, prefix="/api")
 app.include_router(results_router, prefix="/api")
 app.include_router(reports_router, prefix="/api")
 app.include_router(blueprints_router, prefix="/api")

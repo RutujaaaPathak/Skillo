@@ -9,6 +9,7 @@ const links = [
   { to: '/student/dashboard', label: 'Dashboard', icon: 'dashboard' },
   { to: '/student/profile', label: 'My Profile', icon: 'person' },
   { to: '/student/exams', label: 'Exams', icon: 'assignment' },
+  { to: '/student/classes', label: 'Classes', icon: 'groups' },
   { to: '/student/practice', label: 'Practice', icon: 'school' },
   { to: '/student/analytics/performance', label: 'Performance', icon: 'leaderboard' },
   { to: '/student/settings', label: 'Settings', icon: 'settings' },

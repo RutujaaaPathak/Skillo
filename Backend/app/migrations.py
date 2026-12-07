@@ -69,6 +69,8 @@ COLUMNS = {
         "ended_at": "TIMESTAMP",
         "pass_percent": "INTEGER NOT NULL DEFAULT 40",
     },
+    # Topics the teacher has taught
+    "syllabus": {"completed": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "exam_assignments": {"extra_minutes": "INTEGER NOT NULL DEFAULT 0"},
     "exam_sessions": {
         "score_percentage": "FLOAT",

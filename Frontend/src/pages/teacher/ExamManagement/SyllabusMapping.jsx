@@ -265,6 +265,20 @@ export default function SyllabusMapping({ page, setPage }) {
     }
   }
 
+  // Ticking a topic changes only that topic, so nothing is loaded again.
+  async function toggleTaught(t) {
+    try {
+      const saved = await syllabusService.update(t.syllabus_id, { completed: !t.completed })
+      setCoverage(c => {
+        if (!c.data) return c
+        const topics = c.data.topics.map(x => (x.syllabus_id === saved.id ? { ...x, completed: saved.completed } : x))
+        return { ...c, data: { ...c.data, topics, summary: { ...c.data.summary, completed: topics.filter(x => x.completed).length } } }
+      })
+    } catch (err) {
+      setNotice(err.message || 'This topic could not be saved.')
+    }
+  }
+
   async function addOutside(o) {
     try {
       await syllabusService.create({ subject: o.subject, topic: o.topic })
@@ -334,7 +348,8 @@ export default function SyllabusMapping({ page, setPage }) {
         </div>
       ) : (
         <div className="space-y-lg">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-gutter">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-gutter">
+            <StatCard label="Taught so far" value={pct((s.completed / s.topics) * 100)} hint={`${s.completed} of ${s.topics} topics`} />
             <StatCard label="Topics with questions" value={pct(s.coverage)} hint={`${s.covered + s.thin} of ${s.topics} topics`} />
             <StatCard label="No questions yet" value={String(s.gaps)} hint={s.gaps ? 'Generate or add questions' : 'Every topic has questions'} />
             <StatCard label="Only a few questions" value={String(s.thin)} hint="Fewer than 3 to choose from" />
@@ -358,7 +373,10 @@ export default function SyllabusMapping({ page, setPage }) {
               <p className="p-xl text-center text-on-surface-variant">No topics match this filter.</p>
             ) : groups.map(g => (
               <div key={g.heading}>
-                <h3 className="px-md py-xs bg-surface-container-low text-xs font-bold text-on-surface-variant border-b border-outline-variant">{g.heading}</h3>
+                <h3 className="px-md py-xs bg-surface-container-low text-xs font-bold text-on-surface-variant border-b border-outline-variant flex justify-between gap-md">
+                  <span>{g.heading}</span>
+                  <span>{g.topics.filter(t => t.completed).length} of {g.topics.length} taught</span>
+                </h3>
                 <ul className="divide-y divide-outline-variant/60">
                   {g.topics.map(t => (
                     <li key={t.syllabus_id} className="px-md py-sm flex flex-wrap items-center gap-md">
@@ -377,6 +395,10 @@ export default function SyllabusMapping({ page, setPage }) {
                           {t.class_average != null && ` • class scored ${pct(t.class_average)}`}
                         </p>
                       </div>
+                      <label className="inline-flex items-center gap-xs text-sm text-on-surface cursor-pointer">
+                        <input type="checkbox" checked={t.completed} onChange={() => toggleTaught(t)} aria-label={`${t.topic} taught`} className="w-4 h-4" />
+                        Taught
+                      </label>
                       <StatusChip status={t.status} />
                       <div className="flex items-center gap-xs">
                         <button type="button" onClick={() => setGenerateFor(t)}

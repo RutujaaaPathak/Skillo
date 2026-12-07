@@ -10,6 +10,8 @@ const Results = lazy(() => import('./Evaluation/Results.jsx'))
 const CreateExam = lazy(() => import('./ExamManagement/CreateExam.jsx'))
 const ExamScheduling = lazy(() => import('./ExamManagement/ExamScheduling.jsx'))
 const AssignStudents = lazy(() => import('./ExamManagement/AssignStudents.jsx'))
+const TeacherClasses = lazy(() => import('./Classes/TeacherClasses.jsx'))
+const ManageClass = lazy(() => import('./Classes/ManageClass.jsx'))
 const QuestionBankManagement = lazy(() => import('./ExamManagement/QuestionBankManagement.jsx'))
 const SyllabusMapping = lazy(() => import('./ExamManagement/SyllabusMapping.jsx'))
 const StudentIntelligenceProfileViewer = lazy(() => import('./Intelligence/StudentIntelligenceProfileViewer.jsx'))
@@ -32,6 +34,8 @@ const ROUTES = {
   editExam: { path: 'exams/edit', Component: CreateExam },
   scheduling: { path: 'exams/schedule', Component: ExamScheduling },
   assignStudents: { path: 'exams/assign', Component: AssignStudents },
+  classes: { path: 'classes', Component: TeacherClasses },
+  manageClass: { path: 'classes/manage', Component: ManageClass },
   questionBank: { path: 'questions', Component: QuestionBankManagement },
   syllabus: { path: 'syllabus', Component: SyllabusMapping },
   studentProfile: { path: 'students/intelligence', Component: StudentIntelligenceProfileViewer },

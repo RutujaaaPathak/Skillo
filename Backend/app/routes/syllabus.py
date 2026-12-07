@@ -27,6 +27,7 @@ def _response(s: Syllabus) -> SyllabusResponse:
         unit=s.unit,
         description=s.description,
         learning_outcomes=s.learning_outcomes,
+        completed=bool(s.completed),
         is_active=s.is_active,
         created_at=s.created_at,
         updated_at=s.updated_at,
@@ -174,6 +175,7 @@ class CoverageTopic(BaseModel):
     last_tested: datetime | None = None
     class_average: float | None = None
     status: str  # gap | thin | covered
+    completed: bool = False  # the teacher has taught it
 
 
 class OutsideTopic(BaseModel):
@@ -184,6 +186,7 @@ class OutsideTopic(BaseModel):
 
 class CoverageSummary(BaseModel):
     topics: int
+    completed: int
     covered: int
     thin: int
     gaps: int
@@ -256,6 +259,7 @@ def syllabus_coverage(
             exams_used=len(exam_ids), last_tested=max(tested) if tested else None,
             class_average=averages.get(key),
             status="gap" if count == 0 else ("thin" if count < THIN_BELOW else "covered"),
+            completed=bool(s.completed),
         ))
 
     outside = [
@@ -268,7 +272,7 @@ def syllabus_coverage(
     gaps = sum(t.status == "gap" for t in topics)
     return CoverageResponse(
         summary=CoverageSummary(
-            topics=len(topics), covered=covered, thin=thin, gaps=gaps,
+            topics=len(topics), completed=sum(t.completed for t in topics), covered=covered, thin=thin, gaps=gaps,
             coverage=round((covered + thin) / len(topics) * 100, 1) if topics else None,
             questions_in_syllabus=sum(t.questions for t in topics),
             questions_outside=sum(o.questions for o in outside),
