@@ -9,6 +9,9 @@ class NotificationResponse(BaseModel):
     title: str
     message: str | None = None
     category: str = "exam"
+    kind: str | None = None
+    exam_id: int | None = None
+    event_at: datetime | None = None
     is_read: bool = False
     created_at: datetime
 

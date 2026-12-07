@@ -1,8 +1,9 @@
 import { useState, memo } from 'react'
 import { useAuth } from '../context/AuthContext.jsx';
+import { photoUrl } from '../services/api.js';
 
 export function Icon({ children, className = '' }) {
-  return <span className={`material-symbols-outlined ${className}`}>{children}</span>
+  return <span className={`skillo-icon ${className}`} aria-hidden="true">{children}</span>
 }
 
 const nav = [
@@ -11,6 +12,8 @@ const nav = [
   ['group_add', 'Assign Students', 'assignStudents'],
   ['database', 'Question Bank', 'questionBank'],
   ['map', 'Curriculum', 'syllabus'],
+  ['rate_review', 'Marking', 'answerEvaluation'],
+  ['leaderboard', 'Results', 'results'],
   ['analytics', 'Reports', 'reports'],
   ['monitoring', 'Monitoring', 'liveRoom'],
   ['shield', 'Security Dashboard', 'securityDashboard'],
@@ -31,7 +34,7 @@ function Sidebar({ page, setPage, closeSidebar }) {
     </div>
     <nav className="flex-1 px-sm space-y-xs">
       {nav.map(([icon, label, key]) => {
-        const active = page === key || (key === 'createExam' && ['scheduling'].includes(page)) || (key === 'reports' && ['answerEvaluation'].includes(page))
+        const active = page === key || (key === 'createExam' && ['scheduling', 'editExam'].includes(page))
         return <button key={key} onClick={() => { setPage(key); closeSidebar() }} className={`w-full flex items-center gap-sm px-md py-sm rounded-lg text-left transition-colors ${active ? 'text-on-primary-fixed font-bold border-r-4 border-secondary-container bg-surface-container-high' : 'text-on-surface-variant hover:bg-surface-container-highest'}`}>
           <Icon>{icon}</Icon><span className="text-sm">{label}</span>
         </button>
@@ -81,7 +84,7 @@ export default function TeacherShell({ children, page, setPage, title = 'Teacher
         <button aria-label="AI History" className="text-on-surface-variant hover:text-secondary"><Icon>history_edu</Icon></button>
         <div className="h-8 w-8 rounded-full overflow-hidden border border-outline-variant bg-primary-container text-white grid place-items-center text-sm font-bold">
           {user?.profile_photo_url ? (
-            <img src={user.profile_photo_url} alt={user.name} className="w-full h-full object-cover" role="img" aria-label={user.name} />
+            <img src={photoUrl(user.profile_photo_url)} alt={user.name} className="w-full h-full object-cover" role="img" aria-label={user.name} />
           ) : (
             initials
           )}

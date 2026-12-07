@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Icon from './Icon.jsx';
 import { api } from '../services/api.js';
 import { achievementService } from '../services/achievementService.js';
@@ -27,7 +28,22 @@ function categoryIcon(category) {
   }
 }
 
+const KIND_ICONS = {
+  exam_rescheduled: 'update', exam_cancelled: 'event_busy', reminder_day: 'event', reminder_soon: 'alarm',
+  results_published: 'grade', answers_marked: 'rate_review',
+};
+
+// The page a notice is about.
+function targetOf(n) {
+  if (!n.exam_id) return null;
+  if (n.kind === 'results_published' || n.kind === 'answers_marked') return `/student/exams/result?exam=${n.exam_id}`;
+  return n.kind === 'exam_cancelled' ? '/student/exams?tab=past' : '/student/exams';
+}
+
+const startsAt = (d) => new Date(d).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
 export default function NotificationPanel() {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -50,7 +66,7 @@ export default function NotificationPanel() {
   }, [open]);
 
   useEffect(() => {
-    const interval = setInterval(() => {
+    const refresh = () => {
       achievementService.getUnreadCount()
         .then((data) => {
           if (data && data.unread_count !== undefined) {
@@ -58,7 +74,9 @@ export default function NotificationPanel() {
           }
         })
         .catch(() => {});
-    }, 30000);
+    };
+    refresh(); // show the badge straight away, not after the first 30 seconds
+    const interval = setInterval(refresh, 30000);
     return () => clearInterval(interval);
   }, []);
 
@@ -84,6 +102,15 @@ export default function NotificationPanel() {
       );
       setUnreadCount((c) => Math.max(0, c - 1));
     }).catch(() => {});
+  }
+
+  function openNotice(n) {
+    if (!n.is_read) markRead(n.id);
+    const to = targetOf(n);
+    if (to) {
+      setOpen(false);
+      navigate(to);
+    }
   }
 
   function markAllRead() {
@@ -138,20 +165,23 @@ export default function NotificationPanel() {
               notifications.map((n) => (
                 <button
                   key={n.id}
-                  onClick={() => !n.is_read && markRead(n.id)}
+                  onClick={() => openNotice(n)}
                   className={`w-full text-left px-md py-sm border-b border-outline-variant last:border-b-0 transition-colors hover:bg-surface-container ${
                     n.is_read ? 'opacity-70' : 'bg-surface-container-low'
                   }`}
                 >
                   <div className="flex items-start gap-sm">
                     <Icon
-                      name={categoryIcon(n.category)}
+                      name={KIND_ICONS[n.kind] || categoryIcon(n.category)}
                       className={`mt-0.5 ${n.is_read ? 'text-on-surface-variant' : 'text-secondary'}`}
                     />
                     <div className="flex-1 min-w-0">
-                      <p className={`text-label-md truncate ${n.is_read ? '' : 'font-bold'}`}>
+                      <p className={`text-label-md line-clamp-2 ${n.is_read ? '' : 'font-bold'}`}>
                         {n.title}
                       </p>
+                      {n.event_at && (
+                        <p className="text-label-sm font-bold text-on-surface mt-xs">Starts {startsAt(n.event_at)}</p>
+                      )}
                       {n.message && (
                         <p className="text-label-sm text-on-surface-variant line-clamp-2 mt-xs">
                           {n.message}

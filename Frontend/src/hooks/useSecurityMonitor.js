@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { securityService } from '../services/securityService.js';
 import { useFaceVerification } from './useFaceVerification.js';
 import { useObjectDetection } from './useObjectDetection.js';
@@ -7,150 +7,153 @@ import { useAmbientNoise } from './useAmbientNoise.js';
 import { useHardwareVerification } from './useHardwareVerification.js';
 import { useScreenIntegrity } from './useScreenIntegrity.js';
 
-export function useSecurityMonitor({ onProceed }) {
-  const face = useFaceVerification();
-  const objDetect = useObjectDetection(face.videoRef);
+// `required` is the list of checks this exam needs (from the server, see
+// GET /security/requirements). Checks the exam does not use are skipped and
+// never open the camera or microphone. Until it arrives, nothing starts.
+export function useSecurityMonitor({ onProceed, required }) {
+  const needs = useMemo(() => {
+    const set = new Set(required || []);
+    return {
+      loaded: Array.isArray(required),
+      face: set.has('face_verification') || set.has('object_detection'),
+      speech: set.has('speech_verification'),
+      hardware: set.has('hardware_check'),
+      noise: set.has('noise_check'),
+      screen: set.has('screen_integrity'),
+    };
+  }, [required]);
+
+  const face = useFaceVerification(needs.face);
+  const objDetect = useObjectDetection(face.videoRef, needs.face);
   const speech = useSpeechVerification();
   const noise = useAmbientNoise();
-  const hardware = useHardwareVerification();
+  const hardware = useHardwareVerification({
+    needCamera: needs.face,
+    needMicrophone: needs.noise || needs.speech,
+  });
   const screen = useScreenIntegrity();
 
+  // Try fullscreen once the requirements are known. Browsers allow this only
+  // right after a click, so the page also offers an "Enter fullscreen" button.
+  const requestFullscreen = screen.requestFullscreen;
   useEffect(() => {
-    screen.requestFullscreen();
-  }, []);
+    if (needs.screen) requestFullscreen(true);
+  }, [needs.screen, requestFullscreen]);
 
-  const [allVerified, setAllVerified] = useState(false);
-  const [overallScore, setOverallScore] = useState(0);
-  const [riskLevel, setRiskLevel] = useState('High');
-  const [checkStatuses, setCheckStatuses] = useState({});
   const [proceedError, setProceedError] = useState(null);
-  const prevVerifiedRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
-  const noiseStoppedRef = useRef(false);
-  const faceBlockedPrevRef = useRef(false);
-
-  const noiseRef = useRef(noise);
-  noiseRef.current = noise;
 
   const prohibitedObjects = objDetect.prohibitedObjects;
-  const faceVerified = face.verified;
-  const faceStatus = face.status;
   const faceBlocked = prohibitedObjects.length > 0;
-  const speechPassed = speech.passed;
-  const speechStatus = speech.status;
-  const hardwareStatus = hardware.status;
-  const noiseStatus = noise.status;
-  const screenStatus = screen.status;
-  const screenFs = screen.isFullscreen;
 
-  const faceOk = faceVerified && !faceBlocked;
-  const hardwareOk = hardwareStatus === 'passed';
-  const noiseOk = noiseStatus === 'passed';
-  const screenOk = screenStatus === 'passed';
-
+  // A phone or laptop in view restarts face verification.
+  const faceBlockedPrevRef = useRef(false);
+  const resetFace = face.reset;
+  const resetObjects = objDetect.reset;
   useEffect(() => {
     if (faceBlocked !== faceBlockedPrevRef.current) {
       faceBlockedPrevRef.current = faceBlocked;
       if (faceBlocked) {
-        face.reset();
-        objDetect.reset();
+        resetFace();
+        resetObjects();
       }
     }
-  }, [faceBlocked]);
+  }, [faceBlocked, resetFace, resetObjects]);
 
-  useEffect(() => {
-    const statuses = {
-      face: faceOk ? 'passed' : faceStatus === 'failed' ? 'failed' : faceStatus,
-      faceBlocked: faceBlocked ? 'failed' : 'passed',
-      speech: speechPassed ? 'passed' : speechStatus === 'failed' ? 'failed' : speechStatus,
-      hardware: hardwareOk ? 'passed' : hardwareStatus === 'failed' ? 'failed' : hardwareStatus,
-      noise: noiseOk ? 'passed' : noiseStatus === 'failed' ? 'failed' : noiseStatus,
-      screen: screenOk ? 'passed' : screenStatus === 'failed' ? 'failed' : screenStatus,
-    };
-    setCheckStatuses(statuses);
-
-    const passed = Object.values(statuses).filter(s => s === 'passed').length;
-    const total = Object.keys(statuses).length;
-    const score = total > 0 ? Math.round((passed / total) * 100) : 0;
-    setOverallScore(score);
-    setRiskLevel(score >= 75 ? 'Low' : score >= 50 ? 'Medium' : 'High');
-
-    const allPassed = faceOk && speechPassed && hardwareOk && noiseOk && screenOk;
-    const wasPassed = prevVerifiedRef.current;
-
-    if (allPassed && !wasPassed) {
-      setAllVerified(true);
-      prevVerifiedRef.current = true;
-      noiseStoppedRef.current = true;
-      noiseRef.current.stopMonitoring();
-    } else if (!allPassed && wasPassed) {
-      setAllVerified(false);
-      prevVerifiedRef.current = false;
-      if (noiseStoppedRef.current) {
-        noiseStoppedRef.current = false;
-        noiseRef.current.startMonitoring();
-      }
+  // One entry per check the exam needs: is it done, and what is wrong if not.
+  const checks = useMemo(() => {
+    const list = [];
+    if (needs.face) {
+      list.push({
+        key: 'face', names: ['face_verification', 'object_detection'], label: 'Face check',
+        ok: face.verified && !faceBlocked,
+        error: faceBlocked ? 'Move phones and laptops out of view of the camera.' : face.error,
+      });
     }
-  }, [faceOk, faceStatus, faceBlocked, speechPassed, speechStatus, hardwareOk, hardwareStatus, noiseOk, noiseStatus, screenOk, screenStatus]);
-
-  useEffect(() => {
-    if (hardwareStatus === 'failed' && prevVerifiedRef.current) {
-      setAllVerified(false);
-      prevVerifiedRef.current = false;
+    if (needs.speech) {
+      list.push({ key: 'speech', names: ['speech_verification'], label: 'Voice check', ok: speech.passed, error: speech.status === 'failed' ? speech.error : null });
     }
-  }, [hardwareStatus]);
-
-  useEffect(() => {
-    if (screenStatus === 'failed' && prevVerifiedRef.current) {
-      setAllVerified(false);
-      prevVerifiedRef.current = false;
+    if (needs.hardware) {
+      list.push({ key: 'hardware', names: ['hardware_check'], label: 'Device check', ok: hardware.status === 'passed', error: hardware.status === 'failed' ? hardware.error : null });
     }
-  }, [screenStatus]);
+    if (needs.noise) {
+      list.push({ key: 'noise', names: ['noise_check'], label: 'Background noise', ok: noise.status === 'passed', error: noise.status === 'failed' ? noise.error : null });
+    }
+    if (needs.screen) {
+      list.push({ key: 'screen', names: ['screen_integrity'], label: 'Fullscreen', ok: screen.status === 'passed', error: screen.status === 'failed' ? screen.error : null });
+    }
+    return list;
+  }, [needs, face.verified, face.error, faceBlocked, speech.passed, speech.status, speech.error,
+    hardware.status, hardware.error, noise.status, noise.error, screen.status, screen.error]);
+
+  const doneCount = checks.filter(c => c.ok).length;
+  const allVerified = needs.loaded && checks.every(c => c.ok);
+  const overallScore = checks.length ? Math.round((doneCount / checks.length) * 100) : 0;
+
+  // Keep listening for background noise until everything has passed, then
+  // free the microphone before the exam starts; listen again if a check fails.
+  const noiseRunningRef = useRef(false);
+  const startNoise = noise.startMonitoring;
+  const stopNoise = noise.stopMonitoring;
+  const noiseCanStart = needs.noise && (!needs.face || face.verified);
+  useEffect(() => {
+    if (!noiseCanStart) return;
+    if (allVerified && noiseRunningRef.current) {
+      noiseRunningRef.current = false;
+      stopNoise();
+    } else if (!allVerified && !noiseRunningRef.current) {
+      noiseRunningRef.current = true;
+      startNoise();
+    }
+  }, [noiseCanStart, allVerified, startNoise, stopNoise]);
 
   const handleProceed = useCallback(async () => {
     if (submittingRef.current) return;
+    const failing = checks.find(c => !c.ok);
+    if (failing) {
+      setProceedError(failing.error || `${failing.label} is not finished yet.`);
+      return;
+    }
     submittingRef.current = true;
+    setSubmitting(true);
     setProceedError(null);
 
-    const finalFaceOk = face.verified && objDetect.prohibitedObjects.length === 0;
-    const finalSpeechOk = speech.passed;
-    const finalHardwareOk = hardware.status === 'passed';
-    const finalNoiseOk = noise.status === 'passed';
-    const finalScreenOk = screen.status === 'passed';
-
-    if (!finalFaceOk) { setProceedError('Face verification failed or prohibited device detected.'); submittingRef.current = false; return; }
-    if (!finalSpeechOk) { setProceedError('Voice verification failed.'); submittingRef.current = false; return; }
-    if (!finalHardwareOk) { setProceedError('Hardware verification failed.'); submittingRef.current = false; return; }
-    if (!finalNoiseOk) { setProceedError('Ambient noise check failed.'); submittingRef.current = false; return; }
-    if (!finalScreenOk) { setProceedError('Screen integrity check failed.'); submittingRef.current = false; return; }
-
-    try {
-      await securityService.submitReport({
-        overall_score: overallScore,
-        risk_level: riskLevel,
-        results: [
-          { check_name: 'face_verification', status: 'passed', details: {} },
-          { check_name: 'object_detection', status: 'passed', details: {} },
-          { check_name: 'speech_verification', status: 'passed', details: {} },
-          { check_name: 'hardware_check', status: 'passed', details: {} },
-          { check_name: 'noise_check', status: 'passed', details: {} },
-          { check_name: 'screen_integrity', status: 'passed', details: {} },
-        ],
-        client_timestamp: new Date().toISOString(),
-      });
-    } catch (err) {
-      console.error('Report submission failed:', err);
+    const results = [];
+    const allNames = ['face_verification', 'object_detection', 'speech_verification', 'hardware_check', 'noise_check', 'screen_integrity'];
+    for (const name of allNames) {
+      const check = checks.find(c => c.names.includes(name));
+      results.push({ check_name: name, status: check ? (check.ok ? 'passed' : 'failed') : 'skipped', details: {} });
     }
 
-    submittingRef.current = false;
+    try {
+      const res = await securityService.submitReport({
+        exam_id: Number(localStorage.getItem('active_exam_id')) || null,
+        overall_score: overallScore,
+        risk_level: overallScore >= 75 ? 'Low' : overallScore >= 50 ? 'Medium' : 'High',
+        results,
+        client_timestamp: new Date().toISOString(),
+      });
+      // The server must record a pass, or the exam will refuse to start.
+      if (!res?.passed) {
+        setProceedError(res?.message || 'Security check could not be confirmed. Please try again.');
+        return;
+      }
+    } catch (err) {
+      console.error('Report submission failed:', err);
+      setProceedError(err?.message || 'Could not save your security check. Check your connection and try again.');
+      return;
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
     if (onProceed) onProceed();
-  }, [face.verified, objDetect.prohibitedObjects, speech.passed, hardware.status, noise.status, screen.status, overallScore, riskLevel, onProceed]);
+  }, [checks, overallScore, onProceed]);
 
   return {
-    face, prohibitedObjects: objDetect.prohibitedObjects,
-    objModelLoaded: objDetect.modelLoaded, objModelError: objDetect.modelError,
+    needs, checks, doneCount,
+    face, prohibitedObjects, objModelLoaded: objDetect.modelLoaded, objModelError: objDetect.modelError,
     speech, noise, hardware, screen,
-    allVerified, overallScore, riskLevel, checkStatuses,
-    proceedError, handleProceed,
+    allVerified, overallScore, proceedError, submitting, handleProceed,
   };
 }

@@ -1,6 +1,9 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 
-export function useHardwareVerification() {
+// Camera and microphone are demanded only when the exam uses them.
+export function useHardwareVerification({ needCamera = true, needMicrophone = true } = {}) {
+  const needsRef = useRef({ needCamera, needMicrophone });
+  useEffect(() => { needsRef.current = { needCamera, needMicrophone }; }, [needCamera, needMicrophone]);
   const [status, setStatus] = useState('running');
   const [error, setError] = useState(null);
   const [checks, setChecks] = useState({
@@ -53,11 +56,12 @@ export function useHardwareVerification() {
         permissions: { camera: camPerm, microphone: micPerm },
       });
 
-      if (!hasCamera) { setError('No camera detected'); setStatus('failed'); }
-      else if (!hasMic) { setError('No microphone detected'); setStatus('failed'); }
-      else if (camPerm === 'denied') { setError('Camera permission denied'); setStatus('failed'); }
-      else if (micPerm === 'denied') { setError('Microphone permission denied'); setStatus('failed'); }
-      else if (!navigator.onLine) { setError('No internet connection'); setStatus('failed'); }
+      const { needCamera: wantCam, needMicrophone: wantMic } = needsRef.current;
+      if (wantCam && !hasCamera) { setError('No camera found. Connect a webcam.'); setStatus('failed'); }
+      else if (wantMic && !hasMic) { setError('No microphone found. Connect a microphone.'); setStatus('failed'); }
+      else if (wantCam && camPerm === 'denied') { setError('Camera access is blocked. Allow it in the address bar.'); setStatus('failed'); }
+      else if (wantMic && micPerm === 'denied') { setError('Microphone access is blocked. Allow it in the address bar.'); setStatus('failed'); }
+      else if (!navigator.onLine) { setError('No internet connection.'); setStatus('failed'); }
       else { setStatus('passed'); setError(null); }
     } catch (err) {
       if (mountedRef.current) {

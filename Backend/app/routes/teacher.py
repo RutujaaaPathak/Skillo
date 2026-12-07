@@ -1,5 +1,3 @@
-import json
-import re
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends
@@ -7,9 +5,9 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, require_teacher_or_admin
-from app.database import get_db
+from app.database import get_db, week_label
 from app.models.audit_log import AuditLog
-from app.models.exam import Exam, ExamAssignment, ExamQuestion, ExamSession, StudentAnswer
+from app.models.exam import Exam, ExamAssignment, ExamSession
 from app.models.proctor_event import ProctorEvent
 from app.models.user import User
 from app.models.risk_report import ProctorRiskReport
@@ -29,87 +27,40 @@ from app.schemas.teacher import (
     WeakTopicItem,
 )
 from app.models.question import Question
+from app.services.grading import ensure_graded, grade_session
 
 router = APIRouter(prefix="/teacher", tags=["Teacher"])
 
 
-def _words_match(student_answer: str, correct_answer: str) -> bool:
-    student_words = re.findall(r"[a-zA-Z0-9]+", student_answer.lower())
-    correct_words = re.findall(r"[a-zA-Z0-9]+", correct_answer.lower())
-    return student_words == correct_words
+# Submissions that count for scores: auto-graded on submit ("submitted") or
+# checked by the teacher ("reviewed"). Counting only "reviewed" left every
+# chart empty, because nothing on this branch sets that status.
+GRADED_STATUSES = ("submitted", "reviewed")
 
 
-def _calculate_assignment_score(db: Session, assignment: ExamAssignment) -> float | None:
-    session = (
+def _graded_sessions(db: Session, assignments: list[ExamAssignment]) -> dict[int, ExamSession]:
+    """Latest submitted session per assignment, with its score stored."""
+    ids = [a.id for a in assignments]
+    if not ids:
+        return {}
+    sessions = (
         db.query(ExamSession)
-        .filter(
-            ExamSession.exam_id == assignment.exam_id,
-            ExamSession.student_id == assignment.student_id,
-            ExamSession.assignment_id == assignment.id,
-        )
-        .order_by(ExamSession.downloaded_at.desc())
-        .first()
-    )
-    if not session:
-        return None
-
-    answers = (
-        db.query(StudentAnswer)
-        .filter(StudentAnswer.exam_session_id == session.id)
+        .filter(ExamSession.assignment_id.in_(ids), ExamSession.status == "submitted")
+        .order_by(ExamSession.id)
         .all()
     )
-    if not answers:
-        return None
+    latest = {sess.assignment_id: sess for sess in sessions}
+    if ensure_graded(db, list(latest.values())):
+        db.commit()
+    return latest
 
-    exam_questions = (
-        db.query(ExamQuestion)
-        .filter(ExamQuestion.exam_id == assignment.exam_id)
-        .all()
-    )
-    eq_map = {eq.question_id: eq for eq in exam_questions}
 
-    total_marks = 0
-    earned_marks = 0
-
-    for ans in answers:
-        eq = eq_map.get(ans.question_id)
-        if not eq or not eq.question:
-            continue
-
-        total_marks += eq.marks
-        question = eq.question
-
-        is_correct = False
-        if question.question_type == "mcq":
-            if ans.answer_text and ans.answer_text.strip().lower() == question.correct_answer.strip().lower():
-                is_correct = True
-            elif ans.selected_option and ans.selected_option.strip().lower() == question.correct_answer.strip().lower():
-                is_correct = True
-            else:
-                try:
-                    opts = json.loads(question.options) if question.options else []
-                    if question.correct_answer.isdigit():
-                        idx = int(question.correct_answer)
-                        if 0 <= idx < len(opts) and ans.answer_text and ans.answer_text.strip().lower() == opts[idx].strip().lower():
-                            is_correct = True
-                    if ans.selected_option and ans.selected_option.isdigit():
-                        sel_idx = int(ans.selected_option)
-                        if 0 <= sel_idx < len(opts) and opts[sel_idx].strip().lower() == question.correct_answer.strip().lower():
-                            is_correct = True
-                except Exception:
-                    pass
-        else:
-            if ans.answer_text and _words_match(ans.answer_text, question.correct_answer):
-                is_correct = True
-
-        if is_correct:
-            earned_marks += eq.marks
-
-    if total_marks > 0:
-        return round((earned_marks / total_marks * 100), 2)
-    if len(exam_questions) > 0:
-        return round((earned_marks / len(exam_questions) * 100), 2)
-    return None
+def _assignment_scores(db: Session, assignments: list[ExamAssignment]) -> dict[int, float]:
+    return {
+        aid: sess.score_percentage
+        for aid, sess in _graded_sessions(db, assignments).items()
+        if sess.score_percentage is not None
+    }
 
 
 @router.get("/dashboard", response_model=TeacherDashboardResponse)
@@ -209,7 +160,7 @@ def get_pending_evaluations(
             Exam.teacher_id == current_user.id,
             ExamAssignment.status == "submitted",
         )
-        .order_by(ExamAssignment.submitted_at.desc())
+        .order_by(ExamAssignment.submitted_at.desc().nulls_last(), ExamAssignment.id)
         .limit(20)
         .all()
     )
@@ -258,16 +209,17 @@ def get_performance_summary(
         or 0
     )
 
-    completed = (
+    graded = (
         db.query(ExamAssignment)
         .filter(
             ExamAssignment.exam_id.in_(teacher_exam_ids),
-            ExamAssignment.status == "reviewed",
+            ExamAssignment.status.in_(GRADED_STATUSES),
         )
-        .order_by(ExamAssignment.submitted_at.desc())
+        .order_by(ExamAssignment.submitted_at.desc().nulls_last(), ExamAssignment.id)
         .limit(50)
         .all()
     )
+    completed_count = sum(1 for a in graded if a.status == "reviewed")
 
     pending = (
         db.query(func.count(ExamAssignment.id))
@@ -279,15 +231,13 @@ def get_performance_summary(
         or 0
     )
 
-    scores = []
-    for assignment in completed:
-        score = _calculate_assignment_score(db, assignment)
-        if score is not None:
-            scores.append(score)
+    by_assignment = _assignment_scores(db, graded)
+    scores = list(by_assignment.values())
+    passed = sum(1 for a in graded if a.id in by_assignment and by_assignment[a.id] / 100 * a.exam.total_marks >= a.exam.pass_mark)
 
     average_score = round(sum(scores) / len(scores), 2) if scores else None
     pass_rate = (
-        round(sum(1 for s in scores if s >= 40.0) / len(scores) * 100, 2)
+        round(passed / len(scores) * 100, 2)
         if scores
         else None
     )
@@ -295,7 +245,7 @@ def get_performance_summary(
     return {
         "total_students": total_students,
         "total_submissions": total_submissions,
-        "completed_evaluations": len(completed),
+        "completed_evaluations": completed_count,
         "pending_evaluations": pending,
         "average_score": average_score,
         "pass_rate": pass_rate,
@@ -340,23 +290,16 @@ def get_teacher_trends(
 
     performance_trend = []
     for exam in reversed(completed_exams):
-        reviewed = (
+        graded = (
             db.query(ExamAssignment)
             .filter(
                 ExamAssignment.exam_id == exam.id,
-                ExamAssignment.status == "reviewed",
+                ExamAssignment.status.in_(GRADED_STATUSES),
             )
             .all()
         )
-        if reviewed:
-            scores = []
-            for r in reviewed:
-                score = _calculate_assignment_score(db, r)
-                if score is not None:
-                    scores.append(score)
-            avg = round(sum(scores) / len(scores), 1) if scores else 0
-        else:
-            avg = 0
+        scores = list(_assignment_scores(db, graded).values())
+        avg = round(sum(scores) / len(scores), 1) if scores else 0
         performance_trend.append({"label": exam.title[:18], "value": avg})
 
     risk_counts = (
@@ -478,7 +421,7 @@ def get_teacher_analytics(
 
     weekly_raw = (
         db.query(
-            func.strftime("%Y-%W", ProctorEvent.created_at).label("week"),
+            week_label(ProctorEvent.created_at).label("week"),
             ProctorEvent.severity,
             func.count(ProctorEvent.id),
         )
@@ -490,7 +433,7 @@ def get_teacher_analytics(
         .all()
     )
 
-    SEVERITY_POINTS = {"low": 2, "medium": 5, "high": 10, "critical": 25}
+    from app.services.risk_service import SEVERITY_POINTS
     weekly_map: dict[str, dict] = {}
     for week, severity, cnt in weekly_raw:
         if week not in weekly_map:
@@ -508,7 +451,7 @@ def get_teacher_analytics(
         for week, data in sorted(weekly_map.items())[-12:]
     ]
 
-    reviewed_filter = [Exam.teacher_id == teacher_id, ExamAssignment.status == "reviewed"]
+    reviewed_filter = [Exam.teacher_id == teacher_id, ExamAssignment.status.in_(GRADED_STATUSES)]
     if subject:
         reviewed_filter.append(Exam.subject == subject)
     if date_from:
@@ -524,11 +467,12 @@ def get_teacher_analytics(
         db.query(ExamAssignment)
         .join(Exam, ExamAssignment.exam_id == Exam.id)
         .filter(*reviewed_filter)
-        .order_by(ExamAssignment.submitted_at.desc())
+        .order_by(ExamAssignment.submitted_at.desc().nulls_last(), ExamAssignment.id)
         .limit(100)
         .all()
     )
 
+    reviewed_sessions = _graded_sessions(db, reviewed)
     for assignment in reviewed:
         subj = assignment.exam.subject
         if subj not in subject_exams:
@@ -538,9 +482,9 @@ def get_teacher_analytics(
             subject_students[subj] = set()
         subject_students[subj].add(assignment.student_id)
 
-        score = _calculate_assignment_score(db, assignment)
-        if score is not None:
-            subject_scores.setdefault(subj, []).append(score)
+        sess = reviewed_sessions.get(assignment.id)
+        if sess is not None and sess.score_percentage is not None:
+            subject_scores.setdefault(subj, []).append(sess.score_percentage)
 
     subject_performance = [
         SubjectPerformanceItem(
@@ -555,75 +499,19 @@ def get_teacher_analytics(
 
     topic_scores: dict[str, dict] = {}
     for assignment in reviewed:
-        session = (
-            db.query(ExamSession)
-            .filter(
-                ExamSession.exam_id == assignment.exam_id,
-                ExamSession.student_id == assignment.student_id,
-                ExamSession.assignment_id == assignment.id,
-            )
-            .order_by(ExamSession.downloaded_at.desc())
-            .first()
-        )
-        if not session:
+        sess = reviewed_sessions.get(assignment.id)
+        if sess is None:
             continue
-
-        answers = (
-            db.query(StudentAnswer)
-            .filter(StudentAnswer.exam_session_id == session.id)
-            .all()
-        )
-        exam_questions_map = {}
-        eqs = (
-            db.query(ExamQuestion)
-            .filter(ExamQuestion.exam_id == assignment.exam_id)
-            .all()
-        )
-        for eq in eqs:
-            exam_questions_map[eq.question_id] = eq
-
-        for ans in answers:
-            eq = exam_questions_map.get(ans.question_id)
-            if not eq or not eq.question:
+        for g in grade_session(db, sess, assignment.exam).questions:
+            if not g.answered:
                 continue
-            question = eq.question
-            topic = question.topic
-            if topic not in topic_scores:
-                topic_scores[topic] = {
-                    "subject": question.subject,
-                    "total_marks": 0,
-                    "earned_marks": 0,
-                    "question_count": 0,
-                }
-
-            topic_scores[topic]["total_marks"] += eq.marks
-            topic_scores[topic]["question_count"] += 1
-
-            is_correct = False
-            if question.question_type == "mcq":
-                if ans.answer_text and ans.answer_text.strip().lower() == question.correct_answer.strip().lower():
-                    is_correct = True
-                elif ans.selected_option and ans.selected_option.strip().lower() == question.correct_answer.strip().lower():
-                    is_correct = True
-                else:
-                    try:
-                        opts = json.loads(question.options) if question.options else []
-                        if question.correct_answer.isdigit():
-                            idx = int(question.correct_answer)
-                            if 0 <= idx < len(opts) and ans.answer_text and ans.answer_text.strip().lower() == opts[idx].strip().lower():
-                                is_correct = True
-                        if ans.selected_option and ans.selected_option.isdigit():
-                            sel_idx = int(ans.selected_option)
-                            if 0 <= sel_idx < len(opts) and opts[sel_idx].strip().lower() == question.correct_answer.strip().lower():
-                                is_correct = True
-                    except Exception:
-                        pass
-            else:
-                if ans.answer_text and _words_match(ans.answer_text, question.correct_answer):
-                    is_correct = True
-
-            if is_correct:
-                topic_scores[topic]["earned_marks"] += eq.marks
+            t = topic_scores.setdefault(g.topic, {
+                "subject": g.subject, "total_marks": 0, "earned_marks": 0, "question_count": 0,
+            })
+            t["total_marks"] += g.marks
+            t["question_count"] += 1
+            if g.is_correct:
+                t["earned_marks"] += g.marks
 
     weak_topics = [
         WeakTopicItem(
@@ -641,7 +529,7 @@ def get_teacher_analytics(
     student_exam_count: dict[int, int] = {}
     student_latest_risk: dict[int, str] = {}
 
-    ranking_filter = [Exam.teacher_id == teacher_id, ExamAssignment.status == "reviewed"]
+    ranking_filter = [Exam.teacher_id == teacher_id, ExamAssignment.status.in_(GRADED_STATUSES)]
     if subject:
         ranking_filter.append(Exam.subject == subject)
     if date_from:
@@ -653,15 +541,16 @@ def get_teacher_analytics(
         db.query(ExamAssignment)
         .join(Exam, ExamAssignment.exam_id == Exam.id)
         .filter(*ranking_filter)
-        .order_by(ExamAssignment.submitted_at.desc())
+        .order_by(ExamAssignment.submitted_at.desc().nulls_last(), ExamAssignment.id)
         .limit(200)
         .all()
     )
 
+    ranking_scores = _assignment_scores(db, reviewed_assignments)
     for assignment in reviewed_assignments:
         sid = assignment.student_id
         student_exam_count[sid] = student_exam_count.get(sid, 0) + 1
-        score = _calculate_assignment_score(db, assignment)
+        score = ranking_scores.get(assignment.id)
         if score is not None:
             student_scores.setdefault(sid, []).append(score)
 
@@ -718,7 +607,7 @@ def get_teacher_analytics(
         exam_student_count.setdefault(eid, set()).add(sid)
         if eid not in exam_info:
             exam_info[eid] = (assignment.exam.title, assignment.exam.subject)
-        score = _calculate_assignment_score(db, assignment)
+        score = ranking_scores.get(assignment.id)
         if score is not None:
             exam_scores.setdefault(eid, []).append(score)
 

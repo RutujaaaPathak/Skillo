@@ -28,13 +28,18 @@ class ProctorEvent(Base):
     
     # Maintain compatibility fields
     confidence_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-    screenshot_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # A JPEG data URL (tens of KB), so not a short string column.
+    screenshot_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc)
     )
+    # Set when the teacher marks the alert a false alarm: it stays on record
+    # but no longer counts towards the student's risk score.
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    dismissed_by: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
 
     session = relationship("ExamSession", back_populates="proctor_events")
     exam = relationship("Exam")
-    student = relationship("User")
+    student = relationship("User", foreign_keys=[student_id])
 

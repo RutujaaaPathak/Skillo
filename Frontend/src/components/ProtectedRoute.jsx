@@ -1,11 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
-
-const roleRoutes = {
-  student: '/student/dashboard',
-  teacher: '/teacher/',
-  admin: '/admin/dashboard',
-};
+import { homeRoute } from '../utils/homeRoute.js';
+import WaitingForApproval from '../pages/auth/WaitingForApproval.jsx';
 
 export default function ProtectedRoute({ children, requiredRole }) {
   const { user, loading } = useAuth();
@@ -25,8 +21,17 @@ export default function ProtectedRoute({ children, requiredRole }) {
     return <Navigate to="/" replace />;
   }
 
+  // The server refuses these accounts too; these screens say what to do.
+  if (!user.is_verified) {
+    return <Navigate to="/auth/verify-email-pending" replace />;
+  }
+
   if (requiredRole && user.role !== requiredRole) {
-    return <Navigate to={roleRoutes[user.role] || '/'} replace />;
+    return <Navigate to={homeRoute(user.role)} replace />;
+  }
+
+  if (user.role === 'teacher' && !user.is_approved) {
+    return <WaitingForApproval />;
   }
 
   return children;

@@ -1,17 +1,21 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DepartmentCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     institution_id: int
-    name: str
-    code: str
+    name: str = Field(min_length=1, max_length=255)
+    code: str = Field(min_length=1, max_length=50)
 
 
 class DepartmentUpdate(BaseModel):
-    name: str | None = None
-    code: str | None = None
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str | None = Field(None, min_length=1, max_length=255)
+    code: str | None = Field(None, min_length=1, max_length=50)
     is_active: bool | None = None
 
 

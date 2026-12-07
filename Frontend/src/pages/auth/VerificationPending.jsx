@@ -1,18 +1,17 @@
 import { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import Icon from '../../components/Icon.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { authService } from '../../services/authService.js';
-
-const roleRoutes = {
-  student: '/student/dashboard',
-  teacher: '/teacher/',
-  admin: '/admin/dashboard',
-};
+import { homeRoute } from '../../utils/homeRoute.js';
 
 export default function VerificationPending() {
   const navigate = useNavigate();
-  const email = sessionStorage.getItem('pendingEmail') || 'your email';
-  const role = sessionStorage.getItem('pendingRole') || 'student';
+  const { user, loading: authLoading, updateUser } = useAuth();
+  // Kept from sign-up or sign-in, in case this browser is not signed in.
+  const [pending] = useState(() => ({ email: sessionStorage.getItem('pendingEmail'), role: sessionStorage.getItem('pendingRole') }));
+  const email = user?.email || pending.email;
+  const role = user?.role || pending.role || 'student';
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -31,6 +30,14 @@ export default function VerificationPending() {
     if (e.key === 'Backspace' && !otp[index] && index > 0) inputsRef.current[index - 1]?.focus();
   }
 
+  function handlePaste(e) {
+    const digits = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (digits.length !== 6) return;
+    e.preventDefault();
+    setOtp([...digits]);
+    inputsRef.current[5]?.focus();
+  }
+
   async function handleVerify(e) {
     e.preventDefault();
     setError('');
@@ -41,11 +48,15 @@ export default function VerificationPending() {
     }
     setLoading(true);
     try {
-      await authService.verifyEmail(code);
+      await authService.verifyEmail(email, code);
       sessionStorage.removeItem('pendingEmail');
-      const dest = roleRoutes[role] || '/';
       sessionStorage.removeItem('pendingRole');
-      navigate(dest, { replace: true });
+      if (user) {
+        updateUser({ ...user, is_verified: true });
+        navigate(homeRoute(role), { replace: true });
+      } else {
+        navigate(role === 'teacher' ? '/teacher/auth/login' : '/', { replace: true, state: { verified: true } });
+      }
     } catch (err) {
       setError(err.message || 'Invalid or expired OTP. Please try again.');
     } finally {
@@ -54,16 +65,20 @@ export default function VerificationPending() {
   }
 
   async function handleResend() {
+    setError('');
     try {
       await authService.resendVerification(email);
       setResent(true);
       setOtp(['', '', '', '', '', '']);
       inputsRef.current[0]?.focus();
       setTimeout(() => setResent(false), 5000);
-    } catch {
-      // silent
+    } catch (err) {
+      setError(err.message || 'Could not send a new code. Try again in a minute.');
     }
   }
+
+  if (user?.is_verified) return <Navigate to={homeRoute(role)} replace />;
+  if (!email) return authLoading ? null : <Navigate to="/" replace />;
 
   return (
     <div className="bg-background min-h-screen flex flex-col overflow-x-hidden">
@@ -120,6 +135,9 @@ export default function VerificationPending() {
                       ref={(el) => (inputsRef.current[i] = el)}
                       className="w-12 h-14 bg-surface-container-low border border-outline-variant rounded-lg focus-ring text-body-md text-center text-headline-lg font-mono font-bold"
                       maxLength={1}
+                      inputMode="numeric"
+                      aria-label={`Digit ${i + 1} of 6`}
+                      onPaste={handlePaste}
                       value={digit}
                       onChange={(e) => handleOtpChange(i, e.target.value)}
                       onKeyDown={(e) => handleOtpKeyDown(i, e)}

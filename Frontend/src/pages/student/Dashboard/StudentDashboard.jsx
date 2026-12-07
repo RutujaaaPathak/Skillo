@@ -1,12 +1,18 @@
 import { useState, useEffect, useMemo, memo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import StudentLayout from '../../../components/StudentLayout.jsx';
 import PageFooter from '../../../components/PageFooter.jsx';
+import Announcements from '../../../components/Announcements.jsx';
 import Icon from '../../../components/Icon.jsx';
 import { examService } from '../../../services/examService.js';
+import PracticeLink from '../../../components/PracticeLink.jsx';
+import { usePracticeTopics } from '../../../hooks/usePracticeTopics.js';
 import { achievementService } from '../../../services/achievementService.js';
 import { authService } from '../../../services/authService.js';
 import { useAuth } from '../../../context/AuthContext.jsx';
+import { ExamCountdown, ExamTimes } from '../../../components/ExamTiming.jsx';
+import { useExamOverview } from '../../../hooks/useExamOverview.js';
+import { chooseExam } from '../../../utils/examTiming.js';
 
 function Skeleton({ className = '' }) {
   return (
@@ -33,72 +39,98 @@ const StatCard = memo(function StatCard({ label, value, subtitle, icon, color })
   );
 });
 
-const ExamCard = memo(function ExamCard({ exam, compact }) {
-  const startDate = new Date(exam.start_time);
-  const now = new Date();
-  const diffMs = startDate - now;
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-  const diffHours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+function OpenExamButton({ exam, primary }) {
+  const navigate = useNavigate();
+  const label = exam.state === 'in_progress' ? 'Continue' : exam.state === 'open' ? 'Start' : 'View Details';
+  return (
+    <button
+      type="button"
+      onClick={() => { chooseExam(exam.exam_id); navigate('/student/exams/instructions'); }}
+      className={`h-10 px-md rounded-lg text-sm font-bold shrink-0 ${primary ? 'bg-primary text-on-primary hover:opacity-90' : 'border border-outline-variant text-primary hover:bg-surface-container-high'}`}
+    >
+      {label}
+    </button>
+  );
+}
 
-  let statusBadge;
-  if (exam.status === 'active') {
-    statusBadge = <span className="text-label-xs bg-error text-on-error px-xs py-0.5 rounded-full font-bold animate-pulse">LIVE</span>;
-  } else if (exam.status === 'scheduled') {
-    statusBadge = <span className="text-label-xs bg-secondary text-white px-xs py-0.5 rounded-full">Scheduled</span>;
-  } else if (exam.status === 'completed') {
-    statusBadge = <span className="text-label-xs bg-surface-container-highest text-on-surface-variant px-xs py-0.5 rounded-full">Completed</span>;
-  } else {
-    statusBadge = null;
-  }
-
-  const timeStr = startDate.toLocaleDateString('en-US', {
-    weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
-
-  if (compact) {
-    return (
-      <div className="border border-outline-variant rounded-xl p-md bg-surface-container-lowest">
-        <div className="flex items-center justify-between mb-xs">
-          <p className="font-bold text-primary">{exam.title}</p>
-          {statusBadge}
-        </div>
-        <p className="text-sm text-on-surface-variant">{exam.subject} &bull; {timeStr}</p>
-        <p className="text-sm text-on-surface-variant">{exam.duration_minutes} min &bull; {exam.total_marks} marks</p>
-        {diffDays > 0 && (
-          <p className="text-label-sm text-secondary font-bold mt-xs">
-            {diffDays}d {diffHours}h remaining
-          </p>
-        )}
-        <Link
-          to="/student/exams/instructions"
-          className="mt-sm inline-flex h-9 px-md items-center border border-outline-variant rounded-lg text-sm font-bold text-primary hover:bg-surface-container-high"
-        >
-          View Details
-        </Link>
-      </div>
-    );
-  }
+// Today's and upcoming exams, with countdowns that run by themselves.
+function ExamLists() {
+  const { exams, error } = useExamOverview();
+  const coming = (exams || []).filter(e => ['in_progress', 'open', 'upcoming'].includes(e.state));
+  const isToday = (e) => e.state !== 'upcoming' || new Date(e.start_time).toDateString() === new Date().toDateString();
+  const todayExams = coming.filter(isToday);
+  const upcoming = coming.filter(e => !isToday(e));
+  const empty = (text) => (exams === null ? 'Loading your exams...' : error || text);
 
   return (
-    <div className="p-gutter flex items-center justify-between">
-      <div>
-        <div className="flex items-center gap-sm">
-          <p className="font-bold text-primary">{exam.title}</p>
-          {statusBadge}
+    <>
+      <div className="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden">
+        <div className="bg-primary px-gutter py-md flex justify-between items-center">
+          <h3 className="text-headline-sm text-white font-bold">Today's Exams</h3>
+          <span className="text-label-sm bg-secondary text-white px-md py-xs rounded-full">
+            {todayExams.length} exam(s)
+          </span>
         </div>
-        <p className="text-sm text-on-surface-variant">
-          {exam.subject} &bull; {startDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} &bull; {exam.duration_minutes} min
-        </p>
+        <div className="divide-y divide-outline-variant">
+          {todayExams.length === 0 ? (
+            <div className="p-gutter text-center text-on-surface-variant text-sm">
+              <Icon name="event_busy" className="text-2xl mb-xs opacity-50" />
+              <p>{empty('No exams scheduled for today.')}</p>
+            </div>
+          ) : (
+            todayExams.map((exam) => (
+              <div key={exam.exam_id} className="p-gutter flex flex-wrap items-center justify-between gap-md">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-sm mb-xs">
+                    <p className="font-bold text-primary">{exam.title}</p>
+                    <ExamCountdown exam={exam} />
+                  </div>
+                  <p className="text-sm text-on-surface-variant mb-xs">{exam.subject}, {exam.duration_minutes} min</p>
+                  <ExamTimes exam={exam} />
+                </div>
+                <OpenExamButton exam={exam} primary />
+              </div>
+            ))
+          )}
+        </div>
       </div>
-      <Link
-        to="/student/exams/instructions"
-        className="h-10 px-md bg-primary text-on-primary rounded-lg text-sm font-bold flex items-center hover:opacity-90"
-      >
-        Start
-      </Link>
-    </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-md">
+          <h3 className="text-headline-sm text-primary font-bold">Upcoming Exams</h3>
+          {upcoming.length > 4 && (
+            <Link
+              to="/student/exams"
+              className="text-label-md text-secondary font-bold hover:underline"
+            >
+              View all ({upcoming.length})
+            </Link>
+          )}
+        </div>
+        {upcoming.length === 0 ? (
+          <div className="text-center text-on-surface-variant text-sm py-md bg-surface-container-lowest rounded-xl border border-outline-variant">
+            <Icon name="calendar_month" className="text-2xl mb-xs opacity-50" />
+            <p>{empty('No upcoming exams.')}</p>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-md">
+            {upcoming.slice(0, 4).map((exam) => (
+              <div key={exam.exam_id} className="border border-outline-variant rounded-xl p-md bg-surface-container-lowest flex flex-col">
+                <div className="flex items-start justify-between gap-sm mb-xs">
+                  <p className="font-bold text-primary min-w-0">{exam.title}</p>
+                  <ExamCountdown exam={exam} />
+                </div>
+                <p className="text-sm text-on-surface-variant mb-sm">{exam.subject}, {exam.duration_minutes} min, {exam.total_marks} marks</p>
+                <ExamTimes exam={exam} className="mb-sm" />
+                <div className="mt-auto"><OpenExamButton exam={exam} /></div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   );
-});
+}
 
 export default function StudentDashboard() {
   const { user } = useAuth();
@@ -110,6 +142,7 @@ export default function StudentDashboard() {
   const [weeklyProgress, setWeeklyProgress] = useState(null);
   const [learningStreak, setLearningStreak] = useState(null);
   const [topicMastery, setTopicMastery] = useState(null);
+  const practiceTopics = usePracticeTopics();
   const [ranking, setRanking] = useState(null);
   const [integrity, setIntegrity] = useState(null);
   const [achievements, setAchievements] = useState(null);
@@ -207,37 +240,6 @@ export default function StudentDashboard() {
   }, [assignments, completion]);
 
   const now = new Date();
-
-  const todayExams = useMemo(
-    () =>
-      assignments
-        .filter((a) => {
-          const e = a.exam;
-          if (!e) return false;
-          if (e.status === 'active') return true;
-          if (e.status === 'scheduled') {
-            return new Date(e.start_time).toDateString() === now.toDateString();
-          }
-          return false;
-        })
-        .map((a) => a.exam),
-    [assignments, now]
-  );
-
-  const upcoming = useMemo(
-    () =>
-      assignments
-        .filter((a) => {
-          const e = a.exam;
-          if (!e) return false;
-          if (e.status === 'active') return false;
-          if (new Date(e.start_time).toDateString() === now.toDateString()) return false;
-          return new Date(e.start_time) > now || e.status === 'scheduled';
-        })
-        .map((a) => a.exam)
-        .sort((a, b) => new Date(a.start_time) - new Date(b.start_time)),
-    [assignments, now]
-  );
 
   const subjectPerformance = useMemo(
     () => aiInsights?.subject_performance || [],
@@ -358,6 +360,8 @@ export default function StudentDashboard() {
                 )}
               </div>
             </section>
+
+            <Announcements />
 
             <section className="grid grid-cols-1 md:grid-cols-3 gap-gutter mb-lg">
               <div className="md:col-span-3 bg-surface-container-lowest border border-outline-variant rounded-xl p-md">
@@ -594,7 +598,8 @@ export default function StudentDashboard() {
                         return (
                           <div key={t.topic} className="mb-sm">
                             <div className="flex justify-between text-label-xs text-white/80 mb-0.5">
-                              <span className="truncate">{t.topic}</span>
+                              <span className="truncate flex-1">{t.topic}</span>
+                              <PracticeLink topics={practiceTopics} subject={t.subject} topic={t.topic} className="text-white ml-1" />
                               <span className="shrink-0 ml-1">{t.average_score != null ? `${Math.round(t.average_score)}%` : '—'}</span>
                             </div>
                             <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
@@ -778,55 +783,13 @@ export default function StudentDashboard() {
               </section>
 
               <section className="lg:col-span-8 flex flex-col gap-gutter">
-                <div className="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden">
-                  <div className="bg-primary px-gutter py-md flex justify-between items-center">
-                    <h3 className="text-headline-sm text-white font-bold">Today's Exams</h3>
-                    <span className="text-label-sm bg-secondary text-white px-md py-xs rounded-full">
-                      {todayExams.length} exam(s)
-                    </span>
-                  </div>
-                  <div className="divide-y divide-outline-variant">
-                    {todayExams.length === 0 ? (
-                      <div className="p-gutter text-center text-on-surface-variant text-sm">
-                        <Icon name="event_busy" className="text-2xl mb-xs opacity-50" />
-                        <p>No exams scheduled for today.</p>
-                      </div>
-                    ) : (
-                      todayExams.map((exam) => <ExamCard key={exam.id} exam={exam} />)
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-md">
-                    <h3 className="text-headline-sm text-primary font-bold">Upcoming Exams</h3>
-                    {upcoming.length > 4 && (
-                      <Link
-                        to="/student/exams"
-                        className="text-label-md text-secondary font-bold hover:underline"
-                      >
-                        View all ({upcoming.length})
-                      </Link>
-                    )}
-                  </div>
-                  {upcoming.length === 0 ? (
-                    <div className="text-center text-on-surface-variant text-sm py-md bg-surface-container-lowest rounded-xl border border-outline-variant">
-                      <Icon name="calendar_month" className="text-2xl mb-xs opacity-50" />
-                      <p>No upcoming exams.</p>
-                    </div>
-                  ) : (
-                    <div className="grid md:grid-cols-2 gap-md">
-                      {upcoming.slice(0, 4).map((exam) => (
-                        <ExamCard key={exam.id} exam={exam} compact />
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <ExamLists />
 
                 {results.length > 0 && (
                   <div className="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden">
-                    <div className="bg-primary px-gutter py-md">
+                    <div className="bg-primary px-gutter py-md flex items-center justify-between gap-md">
                       <h3 className="text-headline-sm text-white font-bold">Recent Results</h3>
+                      <Link to="/student/exams?tab=past" className="text-label-md font-bold text-white/90 hover:text-white hover:underline">See all</Link>
                     </div>
                     <div className="divide-y divide-outline-variant">
                       {results.slice(0, 5).map((r) => {
@@ -836,7 +799,7 @@ export default function StudentDashboard() {
                         if (pct >= 75) { colorClass = 'bg-tertiary'; textColor = 'text-tertiary'; }
                         else if (pct >= 40) { colorClass = 'bg-secondary'; textColor = 'text-secondary'; }
                         return (
-                          <div key={r.exam_id} className="p-gutter flex items-center justify-between">
+                          <Link key={r.exam_id} to={`/student/exams/result?exam=${r.exam_id}`} className="p-gutter flex items-center justify-between hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary">
                             <div className="flex-1 min-w-0">
                               <p className="font-bold text-primary truncate">{r.exam_title}</p>
                               <p className="text-sm text-on-surface-variant">{r.exam_subject}</p>
@@ -849,7 +812,7 @@ export default function StudentDashboard() {
                                 {r.correct_count}/{r.total_questions} correct
                               </p>
                             </div>
-                          </div>
+                          </Link>
                         );
                       })}
                     </div>
@@ -998,6 +961,7 @@ export default function StudentDashboard() {
                                   ))}
                                 </div>
                               </div>
+                              <PracticeLink topics={practiceTopics} subject={tr.subject} topic={tr.topic} />
                               <span className={`text-label-xs font-bold shrink-0 ${
                                 tr.status === 'weak' ? 'text-error' :
                                 tr.status === 'average' ? 'text-secondary' : 'text-tertiary'

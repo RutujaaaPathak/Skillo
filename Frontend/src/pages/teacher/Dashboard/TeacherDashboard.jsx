@@ -360,11 +360,11 @@ export default function TeacherDashboard({ page, setPage }) {
               {announcements.map(a => (
                 <div key={a.id} className="border border-outline-variant rounded-lg p-md">
                   <div className="flex items-center gap-sm mb-xs">
-                    <span className="pill bg-secondary-fixed text-secondary text-xs capitalize">{a.category}</span>
+                    {a.category !== 'general' && <span className="pill bg-secondary-fixed text-secondary text-xs capitalize">{a.category}</span>}
                     <span className="text-xs text-on-surface-variant">{new Date(a.created_at).toLocaleDateString()}</span>
                   </div>
-                  <h3 className="font-bold text-primary">{a.title}</h3>
-                  <p className="text-sm text-on-surface-variant mt-xs line-clamp-2">{a.content}</p>
+                  <h3 className="font-bold text-primary break-words">{a.title}</h3>
+                  <p className="text-sm text-on-surface-variant mt-xs whitespace-pre-line break-words">{a.content}</p>
                 </div>
               ))}
             </div>
@@ -590,8 +590,8 @@ export default function TeacherDashboard({ page, setPage }) {
                   </div>
                 ))}
               </div>
-              <button onClick={() => setPage('reports')} className="mt-md btn-secondary px-md py-sm w-full">
-                Review All Submissions
+              <button onClick={() => setPage('answerEvaluation')} className="mt-md btn-secondary px-md py-sm w-full">
+                Mark written answers
               </button>
             </>
           ) : (
@@ -618,7 +618,7 @@ export default function TeacherDashboard({ page, setPage }) {
             </div>
             <div className="p-md border border-outline-variant rounded-lg">
               <p className="text-on-surface-variant">Pass Threshold</p>
-              <p className="text-2xl font-bold text-primary">40%</p>
+              <p className="text-2xl font-bold text-primary">Set per exam</p>
             </div>
           </div>
         </section>

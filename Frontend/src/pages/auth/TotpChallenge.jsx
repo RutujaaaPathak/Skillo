@@ -2,29 +2,26 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 import Icon from '../../components/Icon.jsx';
-
-const roleRoutes = {
-  student: '/student/dashboard',
-  teacher: '/teacher/',
-  admin: '/admin/dashboard',
-};
+import { homeRoute } from '../../utils/homeRoute.js';
 
 export default function TotpChallenge() {
   const { complete2fa, cancel2fa, loading, error } = useAuth();
   const navigate = useNavigate();
   const [code, setCode] = useState('');
+  const [backup, setBackup] = useState(false); // a saved code instead of the app's
   const [formError, setFormError] = useState('');
+  const length = backup ? 8 : 6;
 
   async function handleSubmit(e) {
     e.preventDefault();
     setFormError('');
-    if (code.length !== 6) {
-      setFormError('Please enter the full 6-digit code');
+    if (code.length !== length) {
+      setFormError(`Please enter the full ${length}-character code`);
       return;
     }
     try {
       const result = await complete2fa(code);
-      navigate(roleRoutes[result.user?.role] || '/student/dashboard');
+      navigate(homeRoute(result.user?.role));
     } catch (err) {
       setFormError(err.message || 'Invalid code. Please try again.');
     }
@@ -69,7 +66,7 @@ export default function TotpChallenge() {
             <div className="w-full max-w-[28rem]">
               <div className="mb-lg text-center md:text-left">
                 <h3 className="text-headline-lg text-primary mb-xs">Two-Factor Auth</h3>
-                <p className="text-body-md text-on-surface-variant">Enter the 6-digit code from your authenticator app.</p>
+                <p className="text-body-md text-on-surface-variant">{backup ? 'Enter one of the backup codes you saved. Each works once.' : 'Enter the 6-digit code from your authenticator app.'}</p>
               </div>
 
               {(formError || error) && (
@@ -80,15 +77,17 @@ export default function TotpChallenge() {
 
               <form onSubmit={handleSubmit}>
                 <div className="mb-lg">
-                  <label className="text-label-md font-bold text-on-surface-variant mb-sm block">Authentication Code</label>
+                  <label htmlFor="totp-code" className="text-label-md font-bold text-on-surface-variant mb-sm block">{backup ? 'Backup Code' : 'Authentication Code'}</label>
                   <div className="relative">
                     <Icon name="lock" className="absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
                     <input
-                      className="w-full pl-12 pr-4 h-14 bg-surface-container-low border border-outline-variant rounded-lg focus-ring text-body-md text-center text-headline-lg tracking-[0.5em] font-mono"
-                      placeholder="000000"
-                      maxLength={6}
+                      id="totp-code"
+                      key={length}
+                      autoComplete="one-time-code"
+                      className="w-full pl-12 pr-4 h-14 bg-surface-container-low border border-outline-variant rounded-lg focus-ring text-body-md text-center text-headline-lg tracking-[0.3em] font-mono"
+                      placeholder={backup ? 'a1b2c3d4' : '000000'}
                       value={code}
-                      onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      onChange={(e) => setCode(e.target.value.toLowerCase().replace(backup ? /[^0-9a-f]/g : /\D/g, '').slice(0, length))}
                       autoFocus
                     />
                   </div>
@@ -96,12 +95,20 @@ export default function TotpChallenge() {
 
                 <button
                   type="submit"
-                  disabled={code.length !== 6 || loading}
+                  disabled={code.length !== length || loading}
                   className="w-full h-12 bg-primary text-on-primary font-bold rounded-lg hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-xs"
                 >
                   {loading ? <><div className="w-4 h-4 border-2 border-on-primary border-t-transparent rounded-full animate-spin" /> Verifying...</> : <>Verify & Sign In <Icon name="arrow_forward" /></>}
                 </button>
               </form>
+
+              <button
+                type="button"
+                onClick={() => { setBackup(!backup); setCode(''); setFormError(''); }}
+                className="w-full h-10 mt-md text-label-md font-bold text-primary hover:underline"
+              >
+                {backup ? 'Use the authenticator app' : 'Lost your phone? Use a backup code'}
+              </button>
 
               <button onClick={handleCancel} className="w-full h-10 mt-md text-label-md text-on-surface-variant hover:text-primary flex items-center justify-center gap-xs">
                 <Icon name="arrow_back" /> Cancel &amp; Go Back

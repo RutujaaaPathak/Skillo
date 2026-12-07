@@ -22,7 +22,9 @@ def list_notifications(
         .limit(20)
         .all()
     )
-    unread_count = sum(1 for n in notifications if not n.is_read)
+    # All unread ones, not only those among the 20 shown.
+    unread_count = db.query(Notification).filter(
+        Notification.user_id == current_user.id, Notification.is_read == False).count()
     return NotificationListResponse(
         notifications=[NotificationResponse.model_validate(n) for n in notifications],
         unread_count=unread_count,

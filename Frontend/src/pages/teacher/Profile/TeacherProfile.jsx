@@ -2,6 +2,7 @@ import { useState, useRef } from 'react';
 import TeacherShell, { Icon } from '../../../components/TeacherShell.jsx';
 import { useAuth } from '../../../context/AuthContext.jsx';
 import { authService } from '../../../services/authService.js';
+import { photoUrl } from '../../../services/api.js';
 
 function parseJsonArray(value) {
   if (!value) return [];
@@ -159,7 +160,7 @@ export default function TeacherProfile({ page, setPage }) {
     ? user.name.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2)
     : 'TE';
 
-  const photoSrc = photoPreview || user?.profile_photo_url;
+  const photoSrc = photoPreview || photoUrl(user?.profile_photo_url);
 
   return (
     <TeacherShell page={page} setPage={setPage} title="My Profile">

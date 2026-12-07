@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -38,6 +38,8 @@ class User(Base):
     notification_preferences: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    # False only for teachers who signed up themselves and wait for an admin.
+    is_approved: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
 
     institution = relationship("Institution", foreign_keys=[institution_id], lazy="joined")
     department = relationship("Department", foreign_keys=[department_id], lazy="joined")

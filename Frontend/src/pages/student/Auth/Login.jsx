@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Icon from '../../../components/Icon.jsx';
 import { useAuth } from '../../../context/AuthContext.jsx';
 import { authService } from '../../../services/authService.js';
+import { homeRoute } from '../../../utils/homeRoute.js';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 const APPLE_CLIENT_ID = import.meta.env.VITE_APPLE_CLIENT_ID;
@@ -13,12 +14,6 @@ const roleData = {
   admin: { label: 'Admin ID / Email', placeholder: 'e.g. admin-01 or admin@inst.edu' }
 };
 
-const roleRoutes = {
-  student: '/student/dashboard',
-  teacher: '/teacher/',
-  admin: '/admin/dashboard',
-};
-
 export default function Login({ defaultRole = 'student' }) {
   const [role, setRole] = useState(defaultRole);
   const [showPassword, setShowPassword] = useState(false);
@@ -26,11 +21,11 @@ export default function Login({ defaultRole = 'student' }) {
   const [rememberMe, setRememberMe] = useState(false);
   const [formError, setFormError] = useState('');
   const [resending, setResending] = useState(false);
-  const [resent, setResent] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
   const googleBtnRef = useRef(null);
-  const { login, oauthSignIn, loading, error } = useAuth();
+  const { login, oauthSignIn, loading } = useAuth();
   const navigate = useNavigate();
+  const justVerified = useLocation().state?.verified;
 
   useEffect(() => {
     if (!GOOGLE_CLIENT_ID || !googleBtnRef.current) return;
@@ -59,10 +54,10 @@ export default function Login({ defaultRole = 'student' }) {
   async function handleGoogleResponse(response) {
     setOauthLoading(true);
     try {
-      await oauthSignIn('google', response.credential, role);
-      navigate('/student/dashboard');
-    } catch {
-      setFormError('Google sign-in failed. Please try again.');
+      const result = await oauthSignIn('google', response.credential, role);
+      navigate(homeRoute(result.user.role));
+    } catch (err) {
+      setFormError(err.message || 'Google sign-in failed. Please try again.');
     } finally {
       setOauthLoading(false);
     }
@@ -78,10 +73,10 @@ export default function Login({ defaultRole = 'student' }) {
         redirectURI: window.location.origin + '/auth/callback',
         usePopup: true,
       });
-      await oauthSignIn('apple', data.authorization.id_token, role);
-      navigate('/student/dashboard');
-    } catch {
-      setFormError('Apple sign-in failed. Please try again.');
+      const result = await oauthSignIn('apple', data.authorization.id_token, role);
+      navigate(homeRoute(result.user.role));
+    } catch (err) {
+      setFormError(err.message || 'Apple sign-in failed. Please try again.');
     } finally {
       setOauthLoading(false);
     }
@@ -92,9 +87,15 @@ export default function Login({ defaultRole = 'student' }) {
   async function handleResendVerification() {
     setResending(true);
     try {
+      if (!form.identifier.includes('@')) {
+        setFormError('Please verify your email: enter your email address above instead of your ID, then resend the code.');
+        return;
+      }
       await authService.resendVerification(form.identifier);
-      setResent(true);
-      setTimeout(() => setResent(false), 5000);
+      // The page where the code is entered.
+      sessionStorage.setItem('pendingEmail', form.identifier);
+      sessionStorage.setItem('pendingRole', role);
+      navigate('/auth/verify-email-pending');
     } catch {
       setFormError('Failed to resend. Please try again later.');
     } finally {
@@ -116,10 +117,10 @@ export default function Login({ defaultRole = 'student' }) {
       if (result.requires_2fa) {
         navigate('/auth/totp-challenge');
       } else {
-        navigate(roleRoutes[result.user?.role] || roleRoutes[role]);
+        navigate(homeRoute(result.user?.role || role));
       }
-    } catch {
-      setFormError(error || 'Invalid credentials. Please try again.');
+    } catch (err) {
+      setFormError(err.message || 'Invalid credentials. Please try again.');
     }
   }
 
@@ -182,14 +183,18 @@ export default function Login({ defaultRole = 'student' }) {
                     <button
                       type="button"
                       onClick={handleResendVerification}
-                      disabled={resending || resent}
+                      disabled={resending}
                       className="mt-xs flex items-center gap-xs text-label-sm font-bold text-error underline hover:no-underline disabled:opacity-50"
                     >
-                      <Icon name={resent ? 'check' : 'refresh'} className="text-sm" />
-                      {resending ? 'Sending...' : resent ? 'OTP Sent!' : 'Resend verification email'}
+                      <Icon name="refresh" className="text-sm" />
+                      {resending ? 'Sending...' : 'Send a new code'}
                     </button>
                   )}
                 </div>
+              )}
+
+              {justVerified && !formError && (
+                <p role="status" className="mb-md rounded-lg bg-tertiary-fixed p-sm text-label-md text-on-tertiary-fixed font-bold">Your email is confirmed. Sign in to continue.</p>
               )}
 
               <form className="space-y-md" onSubmit={handleSubmit}>

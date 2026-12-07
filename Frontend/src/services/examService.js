@@ -2,6 +2,8 @@ import { api } from './api.js';
 
 export const examService = {
   list: () => api.get('/exams'),
+  getRules: () => api.get('/exams/rules'),
+  setRules: (rules) => api.put('/exams/rules', rules),
   getById: (id) => api.get(`/exams/${id}`),
   create: (data) => api.post('/exams', data),
   update: (id, data) => api.put(`/exams/${id}`, data),
@@ -15,10 +17,13 @@ export const examService = {
   },
   addQuestions: (examId, data) => api.post(`/exams/${examId}/questions`, data),
   getQuestions: (examId) => api.get(`/exams/${examId}/questions`),
+  replaceQuestions: (examId, data) => api.put(`/exams/${examId}/questions`, data),
+  getEditInfo: (examId) => api.get(`/exams/${examId}/edit-info`),
   assignStudents: (examId, studentIds) => api.post(`/exams/${examId}/assign`, { student_ids: studentIds }),
   getAssignedStudents: (examId) => api.get(`/exams/${examId}/assigned-students`),
   getMyExams: () => api.get('/students/my-exams'),
   getMyResults: () => api.get('/students/my-results'),
+  getMyExamOverview: () => api.get('/students/my-exams/overview'),
   getPracticeRecommendations: () => api.get('/students/practice-recommendations'),
   getAiInsights: () => api.get('/students/ai-insights'),
   getCoreAnalytics: () => api.get('/students/analytics/core'),

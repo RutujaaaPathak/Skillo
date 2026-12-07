@@ -5,19 +5,19 @@ import App from './App.jsx';
 import './index.css';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { AdminProvider } from './context/AdminContext.jsx';
-import { ThemeProvider } from './context/ThemeContext.jsx';
 import { ToastProvider } from './components/Toast.jsx';
+
+// The app is light-only; forget any theme saved by the old dark-mode toggle.
+localStorage.removeItem('theme');
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
         <AdminProvider>
-          <ThemeProvider>
-            <ToastProvider>
-              <App />
-            </ToastProvider>
-          </ThemeProvider>
+          <ToastProvider>
+            <App />
+          </ToastProvider>
         </AdminProvider>
       </AuthProvider>
     </BrowserRouter>

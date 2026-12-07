@@ -6,6 +6,7 @@ from app.database import get_db
 from app.models.institution import Institution
 from app.models.user import User
 from app.schemas.institution import InstitutionCreate, InstitutionResponse, InstitutionUpdate
+from app.services import institution_service
 
 router = APIRouter(prefix="/institutions", tags=["Institutions"])
 
@@ -50,15 +51,7 @@ def create_institution(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    existing = db.query(Institution).filter(Institution.code == body.code).first()
-    if existing:
-        from fastapi import HTTPException, status
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Institution with this code already exists")
-    inst = Institution(name=body.name, code=body.code, address=body.address, city=body.city, state=body.state, country=body.country)
-    db.add(inst)
-    db.commit()
-    db.refresh(inst)
-    return _response(inst)
+    return _response(institution_service.create_institution(db, current_user, body.model_dump()))
 
 
 @router.put("/{institution_id}", response_model=InstitutionResponse)
@@ -68,16 +61,7 @@ def update_institution(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    from fastapi import HTTPException, status
-    inst = db.query(Institution).filter(Institution.id == institution_id).first()
-    if not inst:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Institution not found")
-    update_data = body.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(inst, field, value)
-    db.commit()
-    db.refresh(inst)
-    return _response(inst)
+    return _response(institution_service.update_institution(db, current_user, institution_id, body.model_dump(exclude_unset=True)))
 
 
 @router.delete("/{institution_id}")
@@ -90,6 +74,14 @@ def delete_institution(
     inst = db.query(Institution).filter(Institution.id == institution_id).first()
     if not inst:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Institution not found")
-    db.delete(inst)
-    db.commit()
+    from sqlalchemy.exc import IntegrityError
+    try:
+        db.delete(inst)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Users are still linked to this institution. Move them to another institution first.",
+        )
     return {"message": "Institution deleted successfully"}

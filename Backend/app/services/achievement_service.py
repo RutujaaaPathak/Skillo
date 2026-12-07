@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.achievement import UnlockedAchievement as UnlockedAchievementModel
@@ -45,8 +46,12 @@ class AchievementService:
             icon=achievement["icon"],
             category=achievement["category"],
         )
-        db.add(record)
-        db.flush()
+        try:
+            with db.begin_nested():
+                db.add(record)
+                db.flush()
+        except IntegrityError:
+            return None  # another request unlocked it a moment ago
 
         db.add(Notification(
             user_id=user_id,

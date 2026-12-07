@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 import os
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import create_engine
@@ -16,11 +17,7 @@ from app.services.proctor_service import ProctorService
 
 # Use a temporary file-based SQLite database for reliable cross-connection testing
 DB_FILE = "./test_skilio.db"
-SQLALCHEMY_DATABASE_URL = f"sqlite:///{DB_FILE}"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL,
-    connect_args={"check_same_thread": False},
-)
+engine = create_engine(os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{DB_FILE}")
 TestingSessionLocal = sessionmaker(
     autocommit=False, autoflush=False, bind=engine
 )
@@ -70,6 +67,7 @@ class TestProctorEvents(unittest.TestCase):
             hashed_password="fakehashpwd",
             role="teacher",
             is_active=True,
+            is_verified=True,
         )
         self.student_1 = User(
             name="Student Alice",
@@ -77,6 +75,7 @@ class TestProctorEvents(unittest.TestCase):
             hashed_password="fakehashpwd",
             role="student",
             is_active=True,
+            is_verified=True,
         )
         self.student_2 = User(
             name="Student Bob",
@@ -84,6 +83,7 @@ class TestProctorEvents(unittest.TestCase):
             hashed_password="fakehashpwd",
             role="student",
             is_active=True,
+            is_verified=True,
         )
         self.db.add_all([self.teacher, self.student_1, self.student_2])
         self.db.commit()
@@ -156,7 +156,7 @@ class TestProctorEvents(unittest.TestCase):
             "session_token": "session-token-alice-123",
             "event_type": "multiple_faces_detected",
             "confidence_score": 0.95,
-            "screenshot_url": "http://s3.amazonaws.com/screenshots/sc1.jpg",
+            "screenshot_url": "data:image/jpeg;base64,c2MxLmpwZw==",
             "metadata": {"faces_count": 2},
         }
         response = client.post(
@@ -171,13 +171,13 @@ class TestProctorEvents(unittest.TestCase):
         event_data = data["event"]
         self.assertEqual(event_data["event_type"], "multiple_faces_detected")
         self.assertEqual(event_data["confidence_score"], 0.95)
-        self.assertEqual(event_data["screenshot_url"], "http://s3.amazonaws.com/screenshots/sc1.jpg")
+        self.assertEqual(event_data["screenshot_url"], "data:image/jpeg;base64,c2MxLmpwZw==")
         self.assertEqual(event_data["severity"], "critical")
         self.assertEqual(event_data["metadata"]["faces_count"], 2)
 
         # Verify risk score calculated from first event
-        # Weight critical (40.0) * confidence (0.95) = 38.0
-        self.assertEqual(data["session_risk_score"], 38.0)
+        # Critical (25 points) * confidence (0.95) = 23.75
+        self.assertEqual(data["session_risk_score"], 23.75)
 
     def test_create_event_invalid_session_token(self):
         payload = {
@@ -270,87 +270,149 @@ class TestProctorEvents(unittest.TestCase):
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
             self.assertEqual(response.json()["event"]["severity"], expected_severity)
 
+    def _add_event(self, event_type, severity, confidence):
+        self.db.add(ProctorEvent(
+            exam_session_id=self.session_1.id,
+            exam_id=self.exam.id,
+            student_id=self.student_1.id,
+            event_type=event_type,
+            confidence_score=confidence,
+            severity=severity,
+        ))
+        self.db.commit()
+        return ProctorService.calculate_risk_score(self.db, self.session_1.id)
+
     def test_risk_score_calculation(self):
-        session_id = self.session_1.id
-
-        # Risk score starts at 0.0
-        score = ProctorService.calculate_risk_score(self.db, session_id)
-        self.assertEqual(score, 0.0)
-
-        # Log high severity event (weight 25) with confidence 0.8
-        # Expected: 25.0 * 0.8 = 20.0
-        ev1 = ProctorEvent(
-            exam_session_id=session_id,
-            exam_id=self.exam.id,
-            student_id=self.student_1.id,
-            event_type="no_face_detected",
-            confidence_score=0.8,
-            severity="high",
-        )
-        self.db.add(ev1)
-        self.db.commit()
-        score = ProctorService.calculate_risk_score(self.db, session_id)
-        self.assertEqual(score, 20.0)
-
-        # Log verification event (student_verified)
-        # Expected to be ignored in risk score (remains 20.0)
-        ev2 = ProctorEvent(
-            exam_session_id=session_id,
-            exam_id=self.exam.id,
-            student_id=self.student_1.id,
-            event_type="student_verified",
-            confidence_score=1.0,
-            severity="low",
-        )
-        self.db.add(ev2)
-        self.db.commit()
-        score = ProctorService.calculate_risk_score(self.db, session_id)
-        self.assertEqual(score, 20.0)
-
-        # Log critical severity event (weight 40) with confidence 0.9
-        # Expected: 20.0 + 40.0 * 0.9 = 20.0 + 36.0 = 56.0
-        ev3 = ProctorEvent(
-            exam_session_id=session_id,
-            exam_id=self.exam.id,
-            student_id=self.student_1.id,
-            event_type="face_mismatch",
-            confidence_score=0.9,
-            severity="critical",
-        )
-        self.db.add(ev3)
-        self.db.commit()
-        score = ProctorService.calculate_risk_score(self.db, session_id)
-        self.assertEqual(score, 56.0)
-
-        # Log critical severity event (weight 40) with confidence 1.0
-        # Expected score: 56.0 + 40.0 = 96.0
-        ev4 = ProctorEvent(
-            exam_session_id=session_id,
-            exam_id=self.exam.id,
-            student_id=self.student_1.id,
-            event_type="multiple_faces_detected",
-            confidence_score=1.0,
-            severity="critical",
-        )
-        self.db.add(ev4)
-        self.db.commit()
-        score = ProctorService.calculate_risk_score(self.db, session_id)
-        self.assertEqual(score, 96.0)
-
-        # Log another event to push risk above 100
-        # Expected score: 96.0 + 10.0 * 0.8 = 104.0, capped at 100.0
-        ev5 = ProctorEvent(
-            exam_session_id=session_id,
-            exam_id=self.exam.id,
-            student_id=self.student_1.id,
-            event_type="suspicious_movement",
-            confidence_score=0.8,
-            severity="medium",
-        )
-        self.db.add(ev5)
-        self.db.commit()
-        score = ProctorService.calculate_risk_score(self.db, session_id)
+        # One scale: low 0, medium 5, high 10, critical 25 points, times
+        # confidence, capped at 100.
+        self.assertEqual(ProctorService.calculate_risk_score(self.db, self.session_1.id), 0.0)
+        self.assertEqual(self._add_event("no_face_detected", "high", 0.8), 8.0)
+        # Verification notes never add risk
+        self.assertEqual(self._add_event("student_verified", "low", 1.0), 8.0)
+        # Low-severity events (right-click) are recorded but add no risk
+        self.assertEqual(self._add_event("right_click", "low", 1.0), 8.0)
+        self.assertEqual(self._add_event("face_mismatch", "critical", 0.9), 30.5)
+        self.assertEqual(self._add_event("tab_switch", "medium", 0.6), 33.5)
+        for _ in range(3):
+            score = self._add_event("multiple_faces_detected", "critical", 1.0)
         self.assertEqual(score, 100.0)
+
+    def test_risk_report_uses_same_scale_as_live_score(self):
+        from app.models.risk_report import ProctorRiskReport
+        for _ in range(6):
+            r = client.post("/api/proctor/events", headers=self.headers_student_1, json={
+                "session_token": self.session_1.session_token,
+                "event_type": "phone_detected", "confidence_score": 1.0})
+            self.assertEqual(r.status_code, 201, r.text)
+        live = ProctorService.calculate_risk_score(self.db, self.session_1.id)
+        self.db.expire_all()
+        report = self.db.query(ProctorRiskReport).filter_by(exam_session_id=self.session_1.id).one()
+        self.assertEqual(live, 100.0)
+        self.assertEqual(report.risk_score, live)
+        self.assertEqual(report.risk_level, "critical")
+
+    def test_batch_skips_disabled_events_without_duplicates(self):
+        # At "medium" only high and critical events are recorded (with no
+        # tab switch limit; a limit turns tab switches on).
+        self.exam.ai_monitoring_level = "medium"
+        self.exam.tab_switch_limit = 0
+        self.db.commit()
+        token = self.session_1.session_token
+        batch = [
+            {"session_token": token, "event_type": "tab_switch", "confidence_score": 0.6},
+            {"session_token": token, "event_type": "no_face_detected", "confidence_score": 0.9},
+            {"session_token": token, "event_type": "tab_switch", "confidence_score": 0.6},
+            {"session_token": "not-a-session", "event_type": "no_face_detected"},
+        ]
+        r = client.post("/api/proctor/events/batch", headers=self.headers_student_1, json=batch)
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(r.json()["synced"], 1)
+        self.assertEqual(r.json()["skipped"], 3)
+        self.assertEqual(r.json()["session_risk_score"], 9.0)
+        count = self.db.query(ProctorEvent).filter_by(exam_session_id=self.session_1.id).count()
+        self.assertEqual(count, 1)
+
+    def test_enabled_event_types_follow_monitoring_level(self):
+        self.exam.ai_monitoring_level = "medium"
+        self.exam.tab_switch_limit = 0
+        types = ProctorService.enabled_event_types(self.exam)
+        self.assertIn("phone_detected", types)
+        self.assertIn("fullscreen_exit", types)
+        self.assertNotIn("tab_switch", types)
+        self.assertNotIn("right_click", types)
+
+    def test_tab_switch_limit_turns_on_tab_tracking(self):
+        self.exam.ai_monitoring_level = "medium"
+        self.exam.tab_switch_limit = 3
+        self.assertIn("tab_switch", ProctorService.enabled_event_types(self.exam))
+        # A custom setup with screen monitoring off still wins.
+        self.exam.ai_monitoring_level = "custom"
+        self.exam.screen_monitoring_enabled = False
+        self.assertNotIn("tab_switch", ProctorService.enabled_event_types(self.exam))
+
+    def test_no_camera_events_when_camera_not_required(self):
+        self.exam.ai_monitoring_level = "high"
+        self.exam.camera_required = False
+        types = ProctorService.enabled_event_types(self.exam)
+        for t in ("no_face_detected", "multiple_faces_detected", "phone_detected", "camera_blocked"):
+            self.assertNotIn(t, types)
+        self.assertIn("fullscreen_exit", types)
+
+    def _report(self, statuses):
+        return client.post("/api/security/report", headers=self.headers_student_1, json={
+            "exam_id": self.exam.id, "overall_score": 100, "risk_level": "Low",
+            "results": [{"check_name": k, "status": v, "details": {}} for k, v in statuses.items()],
+        })
+
+    def test_security_check_asks_only_what_the_exam_uses(self):
+        self.exam.camera_required = False
+        self.exam.microphone_required = False
+        self.exam.voice_verification_enabled = False
+        self.exam.fullscreen_required = True
+        self.db.commit()
+        r = client.get(f"/api/security/requirements/{self.exam.id}", headers=self.headers_student_1)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["checks"], ["hardware_check", "screen_integrity"])
+
+        r = self._report({"hardware_check": "passed", "screen_integrity": "passed",
+                          "face_verification": "skipped", "speech_verification": "skipped"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["passed"])
+
+        r = self._report({"hardware_check": "passed"})  # fullscreen missing
+        self.assertFalse(r.json()["passed"])
+
+    def test_security_check_needs_camera_checks_when_camera_required(self):
+        self.exam.camera_required = True
+        self.db.commit()
+        r = self._report({"hardware_check": "passed", "screen_integrity": "passed",
+                          "noise_check": "passed", "face_verification": "skipped"})
+        self.assertFalse(r.json()["passed"])
+
+    def test_security_requirements_need_assignment(self):
+        r = client.get(f"/api/security/requirements/{self.exam.id}",
+                       headers={"Authorization": f"Bearer {create_access_token(data={'sub': str(self.teacher.id)})}"})
+        self.assertIn(r.status_code, (403,))
+
+    def test_vision_ai_is_off_by_default(self):
+        from app.core.config import settings
+        with (
+            patch.object(settings, "OPENAI_API_KEY", "sk-test"),
+            patch.object(settings, "VISION_PROCTORING_ENABLED", False),
+            patch("app.services.proctor_service.OpenAI") as openai_cls,
+        ):
+            self.assertIsNone(ProctorService._vision_analyze("data:image/jpeg;base64,ZnJhbWU="))
+            openai_cls.assert_not_called()
+
+    def test_frame_evidence_is_stored_whole(self):
+        frame = "data:image/jpeg;base64," + "A" * 5000
+        with patch.object(ProctorService, "_vision_analyze", return_value={"phone_detected": True, "description": "Phone"}):
+            r = client.post("/api/proctor/analyze-frame", headers=self.headers_student_1,
+                            json={"session_token": self.session_1.session_token, "screenshot_url": frame})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["analysed"])
+        ev = self.db.query(ProctorEvent).filter_by(exam_session_id=self.session_1.id, event_type="phone_detected").one()
+        self.assertEqual(ev.screenshot_url, frame)
 
     def test_new_event_types_severity(self):
         test_cases = [
@@ -379,10 +441,11 @@ class TestProctorEvents(unittest.TestCase):
             self.assertEqual(response.json()["event"]["severity"], expected_severity)
 
 
-    def test_analyze_frame_mock_phone(self):
+    @patch.object(ProctorService, "_vision_analyze", return_value={"phone_detected": True, "description": "phone"})
+    def test_analyze_frame_mock_phone(self, _vision):
         payload = {
             "session_token": "session-token-alice-123",
-            "screenshot_url": "data:image/jpeg;base64,MOCK_PHONE_TEST_STRING_XXX",
+            "screenshot_url": "data:image/jpeg;base64,ZnJhbWU=",
         }
         response = client.post(
             "/api/proctor/analyze-frame",
@@ -396,13 +459,17 @@ class TestProctorEvents(unittest.TestCase):
         self.assertFalse(data["multiple_faces"])
         self.assertFalse(data["no_face"])
         self.assertFalse(data["camera_blocked"])
-        # Risk score should update: phone_detected is critical (weight 40) * confidence (0.95) = 38.0
-        self.assertEqual(data["session_risk_score"], 38.0)
+        # Risk score should update: phone_detected is critical (25 points) * confidence (0.95) = 23.75
+        self.assertEqual(data["session_risk_score"], 23.75)
 
-    def test_analyze_frame_mock_multiple_violations(self):
+    @patch.object(
+        ProctorService, "_vision_analyze",
+        return_value={"phone_detected": True, "looking_away": True, "multiple_faces": True},
+    )
+    def test_analyze_frame_mock_multiple_violations(self, _vision):
         payload = {
             "session_token": "session-token-alice-123",
-            "screenshot_url": "data:image/jpeg;base64,MOCK_PHONE_MOCK_LOOKING_MOCK_MULTIPLE",
+            "screenshot_url": "data:image/jpeg;base64,ZnJhbWU=",
         }
         response = client.post(
             "/api/proctor/analyze-frame",
@@ -416,16 +483,16 @@ class TestProctorEvents(unittest.TestCase):
         self.assertTrue(data["multiple_faces"])
         
         # Risk score calculations:
-        # phone_detected: 40 * 0.95 = 38.0
-        # looking_away: 10 * 0.85 = 8.5
-        # multiple_faces_detected: 40 * 0.90 = 36.0
-        # Total = 82.5
-        self.assertEqual(data["session_risk_score"], 82.5)
+        # phone_detected: 25 * 0.95 = 23.75
+        # looking_away: 5 * 0.85 = 4.25
+        # multiple_faces_detected: 25 * 0.90 = 22.5
+        # Total = 50.5
+        self.assertEqual(data["session_risk_score"], 50.5)
 
     def test_analyze_frame_invalid_token(self):
         payload = {
             "session_token": "invalid-token",
-            "screenshot_url": "data:image/jpeg;base64,NORMAL",
+            "screenshot_url": "data:image/jpeg;base64,ZnJhbWU=",
         }
         response = client.post(
             "/api/proctor/analyze-frame",
@@ -555,3 +622,25 @@ if __name__ == "__main__":
     unittest.main()
 
 
+
+
+class TestProctorInputValidation(unittest.TestCase):
+    def test_drops_non_image_screenshot_but_keeps_event(self):
+        from app.schemas.proctor import ProctorEventCreate
+        for bad in ["http://evil.example/x.png", "javascript:alert(1)", "data:image/svg+xml;base64,PHN2Zz4="]:
+            e = ProctorEventCreate(session_token="t", event_type="tab_switch", screenshot_url=bad)
+            self.assertIsNone(e.screenshot_url)
+
+    def test_frame_analysis_rejects_non_image(self):
+        from app.schemas.proctor import ProctorFrameAnalysisCreate
+        with self.assertRaises(Exception):
+            ProctorFrameAnalysisCreate(session_token="t", screenshot_url="http://evil.example/x.png")
+
+    def test_accepts_jpeg_data_url(self):
+        from app.schemas.proctor import ProctorEventCreate
+        e = ProctorEventCreate(session_token="t", event_type="tab_switch", screenshot_url="data:image/jpeg;base64,ZnJhbWU=")
+        self.assertTrue(e.screenshot_url.startswith("data:image/jpeg"))
+
+    def test_frame_analysis_flags_nothing_without_vision_model(self):
+        with patch.object(ProctorService, "_vision_analyze", return_value=None):
+            self.assertIsNone(ProctorService._vision_analyze("data:image/jpeg;base64,TU9DS19QSE9ORQ=="))

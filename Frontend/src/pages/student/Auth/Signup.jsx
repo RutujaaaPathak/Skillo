@@ -161,7 +161,7 @@ export default function Signup({ defaultRole = 'student' }) {
                       <Dropdown
                         value={form.institution_id}
                         onChange={val => setForm(f => ({ ...f, institution_id: val, department_id: null }))}
-                        options={institutions.map(inst => ({ ...inst, label: inst.name, value: inst.id }))}
+                        options={institutions.filter(i => i.is_active).map(inst => ({ ...inst, label: inst.name, value: inst.id }))}
                         placeholder="Select Institution"
                         renderOption={o => `${o.name} (${o.code})`}
                       />
@@ -172,7 +172,7 @@ export default function Signup({ defaultRole = 'student' }) {
                         <Dropdown
                           value={form.department_id}
                           onChange={val => setForm(f => ({ ...f, department_id: val }))}
-                          options={departments.map(d => ({ ...d, label: d.name, value: d.id }))}
+                          options={departments.filter(d => d.is_active).map(d => ({ ...d, label: d.name, value: d.id }))}
                           placeholder="Select Department"
                         />
                       </div>

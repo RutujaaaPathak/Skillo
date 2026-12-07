@@ -8,12 +8,34 @@ from app.models.proctor_event import ProctorEvent
 from app.models.risk_report import ProctorRiskReport
 from app.models.user import User
 
+# One risk scale for the whole app: 0 (clean) to 100 (certain), used by the
+# live score students see, the teacher reports and the integrity percentage
+# (integrity = 100 - risk). Low-severity events (right-click, verification
+# notes) are recorded for the teacher but add no risk.
 SEVERITY_POINTS = {
-    "low": 2,
+    "low": 0,
     "medium": 5,
     "high": 10,
     "critical": 25,
 }
+MAX_RISK = 100.0
+
+
+def compute_risk_score(events) -> float:
+    """Risk for a list of ProctorEvent rows, capped at 100."""
+    total = 0.0
+    for e in events:
+        if e.event_type == "student_verified" or getattr(e, "dismissed_at", None) is not None:
+            continue
+        confidence = e.confidence_score if e.confidence_score is not None else 1.0
+        total += SEVERITY_POINTS.get(e.severity, 0) * confidence
+    return round(min(MAX_RISK, total), 2)
+
+
+def integrity_from_risk(risk_score: float | None) -> float:
+    if risk_score is None:
+        return 100.0
+    return round(max(0.0, min(100.0, 100.0 - risk_score)), 2)
 
 
 def _get_risk_level(score: float) -> str:
@@ -23,7 +45,7 @@ def _get_risk_level(score: float) -> str:
         return "low"
     if score <= 60:
         return "medium"
-    if score <= 100:
+    if score <= 80:
         return "high"
     return "critical"
 
@@ -63,8 +85,10 @@ class ProctorRiskService:
                 detail="Exam session not found",
             )
 
+        # Alerts the teacher marked as false alarms do not count.
         events = db.query(ProctorEvent).filter(
-            ProctorEvent.exam_session_id == session_id
+            ProctorEvent.exam_session_id == session_id,
+            ProctorEvent.dismissed_at.is_(None),
         ).all()
 
         total_events = len(events)
@@ -73,13 +97,7 @@ class ProctorRiskService:
         high_count = sum(1 for e in events if e.severity == "high")
         critical_count = sum(1 for e in events if e.severity == "critical")
 
-        risk_score = 0.0
-        for e in events:
-            points = SEVERITY_POINTS.get(e.severity, 0)
-            confidence = e.confidence_score if e.confidence_score is not None else 1.0
-            risk_score += points * confidence
-
-        risk_score = round(risk_score, 2)
+        risk_score = compute_risk_score(events)
         risk_level = _get_risk_level(risk_score)
         summary = _build_summary(total_events, low_count, medium_count, high_count, critical_count, risk_score, risk_level)
 

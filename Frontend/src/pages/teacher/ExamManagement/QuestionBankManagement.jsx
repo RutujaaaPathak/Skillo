@@ -5,6 +5,7 @@ import QuestionFormModal from './QuestionFormModal.jsx'
 import QuestionPreviewModal from './QuestionPreviewModal.jsx'
 import CSVImportModal from './CSVImportModal.jsx'
 import AIGenerateModal from './AIGenerateModal.jsx'
+import PracticeSharingModal from './PracticeSharingModal.jsx'
 
 const PAGE_SIZE = 20
 
@@ -27,6 +28,7 @@ export default function QuestionBankManagement({ page, setPage }) {
   const [questions, setQuestions] = useState([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
+  const [sharingOpen, setSharingOpen] = useState(false)
   const [mode, setMode] = useState(null)
   const [editQuestion, setEditQuestion] = useState(null)
   const [previewQuestion, setPreviewQuestion] = useState(null)
@@ -276,6 +278,9 @@ const fetchAnalytics = useCallback(async () => {
               </div>}
             </div>
           )}
+          <button onClick={() => setSharingOpen(true)} className="btn-secondary px-md py-sm flex items-center gap-xs">
+            <Icon>school</Icon>Share for practice
+          </button>
           <div className="relative">
             <button onClick={() => setOpen(!open)} className="btn-primary px-md py-sm flex items-center gap-xs">
               <Icon>add_circle</Icon>Add New Question<Icon>expand_more</Icon>
@@ -290,6 +295,8 @@ const fetchAnalytics = useCallback(async () => {
           </div>
         </div>
       </div>
+
+      {sharingOpen && <PracticeSharingModal onClose={() => setSharingOpen(false)} />}
 
       {view === 'overview' ? (
         <div>

@@ -6,6 +6,7 @@ from app.database import get_db
 from app.models.department import Department
 from app.models.user import User
 from app.schemas.department import DepartmentCreate, DepartmentResponse, DepartmentUpdate
+from app.services import institution_service
 
 router = APIRouter(prefix="/departments", tags=["Departments"])
 
@@ -30,7 +31,7 @@ def list_departments(
     q = db.query(Department)
     if institution_id:
         q = q.filter(Department.institution_id == institution_id)
-    return [_response(dept) for dept in q.order_by(Department.name).all()]
+    return [_response(dept) for dept in q.order_by(Department.name, Department.id).all()]
 
 
 @router.get("/{department_id}", response_model=DepartmentResponse)
@@ -51,16 +52,7 @@ def create_department(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    from fastapi import HTTPException, status
-    from app.models.institution import Institution
-    inst = db.query(Institution).filter(Institution.id == body.institution_id).first()
-    if not inst:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Institution not found")
-    dept = Department(institution_id=body.institution_id, name=body.name, code=body.code)
-    db.add(dept)
-    db.commit()
-    db.refresh(dept)
-    return _response(dept)
+    return _response(institution_service.create_department(db, current_user, body.model_dump()))
 
 
 @router.put("/{department_id}", response_model=DepartmentResponse)
@@ -70,16 +62,7 @@ def update_department(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    from fastapi import HTTPException, status
-    dept = db.query(Department).filter(Department.id == department_id).first()
-    if not dept:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
-    update_data = body.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(dept, field, value)
-    db.commit()
-    db.refresh(dept)
-    return _response(dept)
+    return _response(institution_service.update_department(db, current_user, department_id, body.model_dump(exclude_unset=True)))
 
 
 @router.delete("/{department_id}")
@@ -92,6 +75,14 @@ def delete_department(
     dept = db.query(Department).filter(Department.id == department_id).first()
     if not dept:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
-    db.delete(dept)
-    db.commit()
+    from sqlalchemy.exc import IntegrityError
+    try:
+        db.delete(dept)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Users are still linked to this department. Move them to another department first.",
+        )
     return {"message": "Department deleted successfully"}

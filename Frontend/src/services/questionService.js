@@ -12,8 +12,7 @@ function buildExportQuery(params = {}) {
 
 async function downloadExport(endpoint, filename) {
   const mod = await import('./api.js');
-  const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
-  const res = await fetch(BASE_URL + endpoint, {
+  const res = await fetch(mod.API_BASE_URL + endpoint, {
     headers: mod.getAccessToken() ? { Authorization: 'Bearer ' + mod.getAccessToken() } : {},
     credentials: 'include',
   });

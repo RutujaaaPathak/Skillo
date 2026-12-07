@@ -1,18 +1,18 @@
 import { Suspense, lazy } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from '../components/ProtectedRoute.jsx';
 
 const StudentDashboard = lazy(() => import('../pages/student/Dashboard/StudentDashboard.jsx'));
 const UpcomingExams = lazy(() => import('../pages/student/Exams/UpcomingExams.jsx'));
 const ExamInstructions = lazy(() => import('../pages/student/Exams/ExamInstructions.jsx'));
 const PreExamSecurityCheck = lazy(() => import('../pages/student/Exams/PreExamSecurityCheck.jsx'));
-const FaceVerification = lazy(() => import('../pages/student/Exams/FaceVerification.jsx'));
-const DeviceCheck = lazy(() => import('../pages/student/Exams/DeviceCheck.jsx'));
+const DeviceTest = lazy(() => import('../pages/student/Exams/DeviceTest.jsx'));
 const VoiceVerification = lazy(() => import('../pages/student/Exams/VoiceVerification.jsx'));
 const ExamInterface = lazy(() => import('../pages/student/Exams/ExamInterface.jsx'));
 const SubmissionConfirmation = lazy(() => import('../pages/student/Exams/SubmissionConfirmation.jsx'));
 const Result = lazy(() => import('../pages/student/Exams/Result.jsx'));
-const IntelligenceProfile = lazy(() => import('../pages/student/Analytics/IntelligenceProfile.jsx'));
+const Practice = lazy(() => import('../pages/student/Practice/Practice.jsx'));
+const Help = lazy(() => import('../pages/student/Help/Help.jsx'));
 const StudentPerformanceAnalytics = lazy(() => import('../pages/student/Analytics/StudentPerformanceAnalytics.jsx'));
 const StudentProfile = lazy(() => import('../pages/student/Profile/StudentProfile.jsx'));
 const Settings = lazy(() => import('../pages/student/Settings/Settings.jsx'));
@@ -35,13 +35,18 @@ export default function StudentRoutes() {
         <Route path="/exams" element={<Guard><UpcomingExams /></Guard>} />
         <Route path="/exams/instructions" element={<Guard><ExamInstructions /></Guard>} />
         <Route path="/exams/security-check" element={<Guard><PreExamSecurityCheck /></Guard>} />
-        <Route path="/exams/face-verification" element={<Guard><FaceVerification /></Guard>} />
-        <Route path="/exams/device-check" element={<Guard><DeviceCheck /></Guard>} />
+        <Route path="/device-test" element={<Guard><DeviceTest /></Guard>} />
+        {/* Face and device checks happen inside the security check; these old
+            addresses showed static screens that verified nothing. */}
+        <Route path="/exams/face-verification" element={<Navigate to="/student/exams/security-check" replace />} />
+        <Route path="/exams/device-check" element={<Navigate to="/student/exams/security-check" replace />} />
         <Route path="/exams/voice-verification" element={<Guard><VoiceVerification /></Guard>} />
         <Route path="/exams/interface" element={<Guard><ExamInterface /></Guard>} />
         <Route path="/exams/submission" element={<Guard><SubmissionConfirmation /></Guard>} />
         <Route path="/exams/result" element={<Guard><Result /></Guard>} />
-        <Route path="/analytics/intelligence" element={<Guard><IntelligenceProfile /></Guard>} />
+        <Route path="/practice" element={<Guard><Practice /></Guard>} />
+        <Route path="/help" element={<Guard><Help /></Guard>} />
+        <Route path="/analytics/intelligence" element={<Navigate to="/student/analytics/performance" replace />} />
         <Route path="/analytics/performance" element={<Guard><StudentPerformanceAnalytics /></Guard>} />
         <Route path="/profile" element={<Guard><StudentProfile /></Guard>} />
         <Route path="/settings" element={<Guard><Settings /></Guard>} />

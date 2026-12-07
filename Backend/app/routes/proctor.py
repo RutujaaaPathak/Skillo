@@ -70,14 +70,9 @@ def create_proctor_events_batch(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    events = []
-    for item in body:
-        event = ProctorService.create_event(db, item, current_user)
-        events.append(event)
-    return {
-        "synced": len(events),
-        "session_risk_score": ProctorService.calculate_risk_score(db, events[0].exam_session_id) if events else 0.0,
-    }
+    if len(body) > 200:
+        raise HTTPException(status_code=413, detail="Send at most 200 events per batch")
+    return ProctorService.create_events_batch(db, body, current_user)
 
 
 @router.post(
@@ -138,6 +133,7 @@ def _event_to_dict(event: ProctorEvent, db: Session) -> dict:
         "description": event.description,
         "metadata": event.metadata_,
         "created_at": event.created_at,
+        "dismissed_at": event.dismissed_at,
     }
 
 

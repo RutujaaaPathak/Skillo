@@ -1,92 +1,91 @@
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { NavLink } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
 
+// Only pages that work are listed.
 const navItems = [
-  { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', path: '/admin/dashboard' },
-  { key: 'analytics', label: 'Analytics', icon: 'monitoring', path: '/admin/analytics' },
-  { key: 'institution', label: 'Institutions', icon: 'account_balance', path: '/admin/institution' },
-  { key: 'department', label: 'Departments', icon: 'domain', path: '/admin/department' },
-  { key: 'batch', label: 'Batch / Classes', icon: 'class', path: '/admin/batch' },
-  { key: 'student', label: 'Students', icon: 'group', path: '/admin/student' },
-  { key: 'teacher', label: 'Teachers', icon: 'school', path: '/admin/teacher' },
-  { key: 'policies', label: 'Exam Policies', icon: 'policy', path: '/admin/policies' },
-  { key: 'subscription', label: 'Subscription', icon: 'payments', path: '/admin/subscription' },
+  { label: 'Today', icon: 'dashboard', path: '/admin/dashboard' },
+  { label: 'People', icon: 'group', path: '/admin/people' },
+  { label: 'Invite people', icon: 'upload_file', path: '/admin/bulk-invite' },
+  { label: 'Institutions', icon: 'account_balance', path: '/admin/institution' },
+  { label: 'Exam rules', icon: 'rule', path: '/admin/policies' },
+  { label: 'Announcements', icon: 'campaign', path: '/admin/announcements' },
+  { label: 'Activity', icon: 'history', path: '/admin/activity' },
 ];
 
 function Icon({ name, className = '' }) {
-  return <span className={`material-symbols-outlined ${className}`}>{name}</span>;
+  return <span className={`skillo-icon ${className}`} aria-hidden="true">{name}</span>;
 }
 
-export function AdminLayout({ title, subtitle, searchPlaceholder = 'Global system search...', children, actionLabel = 'Create New' }) {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const activePage = navItems.find(item => location.pathname.startsWith(item.path))?.key || 'dashboard';
+export function AdminLayout({ title, subtitle, children }) {
+  const { user, logout } = useAuth();
+  const initials = (user?.name || 'Admin').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  // Below lg the side menu is hidden until opened from the header.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef(null);
+  const closeButton = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const opener = menuButton.current;
+    closeButton.current?.focus();
+    const onKey = (e) => { if (e.key === 'Escape') setMenuOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      opener?.focus();
+    };
+  }, [menuOpen]);
 
   return (
     <div className="min-h-screen bg-background text-on-surface">
-      <aside className="fixed left-0 top-0 z-50 flex h-screen w-64 flex-col border-r border-outline-variant bg-surface">
-        <div className="p-md">
-          <h1 className="text-2xl font-extrabold tracking-tight text-primary">Sentinel Admin</h1>
-          <p className="text-sm font-medium text-on-surface-variant">Enterprise Security</p>
+      {menuOpen && <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+      <aside id="admin-menu" className={`${menuOpen ? 'flex' : 'hidden'} fixed left-0 top-0 z-50 h-dvh w-64 flex-col overflow-y-auto border-r border-outline-variant bg-surface lg:flex`}>
+        <div className="flex items-start justify-between p-md">
+          <div>
+            <p className="text-2xl font-extrabold tracking-tight text-primary">Skillo</p>
+            <p className="text-sm font-medium text-on-surface-variant">Administration</p>
+          </div>
+          <button ref={closeButton} type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="-mr-sm flex h-11 w-11 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-variant lg:hidden">
+            <Icon name="close" />
+          </button>
         </div>
-        <nav className="custom-scrollbar mt-md flex-1 space-y-1 overflow-y-auto px-sm">
-          {navItems.map((item) => {
-            const active = item.key === activePage;
-            return (
-              <button
-                key={item.key}
-                onClick={() => navigate(item.path)}
-                aria-label={item.label}
-                aria-current={active ? 'page' : undefined}
-                className={`flex w-full items-center gap-sm rounded px-md py-sm text-left transition-all active:scale-95 ${active ? 'border-r-4 border-secondary bg-primary-container text-white' : 'text-on-surface-variant hover:bg-surface-variant'}`}
-              >
-                <Icon name={item.icon} />
-                <span className="text-sm font-semibold">{item.label}</span>
-              </button>
-            );
-          })}
+        <nav aria-label="Admin" className="mt-md flex-1 space-y-1 px-sm">
+          {navItems.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              onClick={() => setMenuOpen(false)}
+              className={({ isActive }) => `flex items-center gap-sm rounded px-md py-sm ${isActive ? 'border-r-4 border-secondary bg-primary-container text-white' : 'text-on-surface-variant hover:bg-surface-variant'}`}
+            >
+              <Icon name={item.icon} />
+              <span className="text-sm font-semibold">{item.label}</span>
+            </NavLink>
+          ))}
         </nav>
-        <div className="mt-auto border-t border-outline-variant p-md">
-            <button aria-label="Generate Report" className="w-full rounded-lg bg-secondary px-md py-sm text-sm font-bold text-white transition-all hover:bg-secondary-container hover:text-black active:scale-95">
-              Generate Report
-            </button>
-            <div className="mt-md space-y-1">
-              <button aria-label="Help Center" className="flex w-full items-center gap-sm px-md py-xs text-sm font-medium text-on-surface-variant hover:text-on-surface"><Icon name="help" /> Help Center</button>
-              <button aria-label="Logout" className="flex w-full items-center gap-sm px-md py-xs text-sm font-medium text-on-surface-variant hover:text-on-surface"><Icon name="logout" /> Logout</button>
-            </div>
+        <div className="border-t border-outline-variant p-md">
+          <button type="button" onClick={logout} className="flex w-full items-center gap-sm rounded px-md py-sm text-sm font-semibold text-on-surface-variant hover:bg-surface-variant">
+            <Icon name="logout" /> Log out
+          </button>
         </div>
       </aside>
 
-      <div className="ml-64 min-h-screen">
-        <header className="fixed right-0 top-0 z-40 flex h-16 w-[calc(100%-16rem)] items-center justify-between border-b border-outline-variant bg-surface-bright px-md shadow-sm">
-          <div className="flex items-center gap-md">
-            <div className="relative rounded-lg focus-within:ring-2 focus-within:ring-secondary">
-              <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
-              <input className="w-72 rounded-lg border-none bg-surface-container py-2 pl-10 pr-4 text-sm outline-none focus:ring-0" placeholder={searchPlaceholder} />
-            </div>
-            <nav className="hidden gap-md md:flex">
-              <a className="text-sm font-semibold text-on-surface-variant hover:text-on-surface" href="#">Directives</a>
-              <a className="text-sm font-semibold text-on-surface-variant hover:text-on-surface" href="#">Audit Log</a>
-            </nav>
-          </div>
-          <div className="flex items-center gap-md">
-            <button aria-label={actionLabel} className="rounded-lg bg-primary px-md py-2 text-sm font-semibold text-white transition-all hover:opacity-90 active:scale-95">{actionLabel}</button>
-            <button aria-label="Notifications" className="rounded-full p-2 text-on-surface-variant hover:bg-surface-container-highest"><Icon name="notifications" /></button>
-            <button aria-label="Applications" className="rounded-full p-2 text-on-surface-variant hover:bg-surface-container-highest"><Icon name="apps" /></button>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full border border-outline-variant bg-primary-container text-sm font-bold text-white">AR</div>
+      <div className="min-h-screen lg:ml-64" inert={menuOpen}>
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-outline-variant bg-surface-bright px-md">
+          <button ref={menuButton} type="button" onClick={() => setMenuOpen(true)} aria-label="Open menu" aria-expanded={menuOpen} aria-controls="admin-menu" className="-ml-sm flex h-11 w-11 items-center justify-center rounded-lg text-primary hover:bg-surface-variant lg:hidden">
+            <Icon name="menu" />
+          </button>
+          <div className="ml-auto flex min-w-0 items-center gap-sm">
+            <span className="truncate text-sm font-semibold">{user?.name}</span>
+            <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-container text-sm font-bold text-white">{initials}</span>
           </div>
         </header>
 
-        <main className="mx-auto max-w-[1440px] px-lg pb-12 pt-24">
+        <main className="mx-auto max-w-[1440px] px-md py-lg lg:px-lg">
           {(title || subtitle) && (
-            <div className="mb-lg flex items-end justify-between gap-md">
-              <div>
-                <h2 className="text-4xl font-extrabold leading-tight text-primary">{title}</h2>
-                {subtitle && <p className="mt-xs text-lg text-on-surface-variant">{subtitle}</p>}
-              </div>
-              <div className="hidden items-center gap-xs rounded-lg border border-outline-variant bg-white px-md py-2 text-sm font-semibold md:flex">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500"></span>
-                System: Operational
-              </div>
+            <div className="mb-lg">
+              <h1 className="text-3xl font-extrabold leading-tight text-primary">{title}</h1>
+              {subtitle && <p className="mt-xs text-on-surface-variant">{subtitle}</p>}
             </div>
           )}
           {children}
@@ -118,16 +117,13 @@ export function DataTable({ columns, rows, renderRow }) {
         <table className="w-full text-left">
           <thead>
             <tr className="border-b border-outline-variant bg-surface-container-low">
-              {columns.map((c) => <th key={c} className="px-md py-md text-xs font-extrabold uppercase tracking-wider text-on-surface-variant">{c}</th>)}
+              {columns.map((c) => <th key={c} className="px-md py-md text-sm font-bold text-on-surface-variant">{c}</th>)}
             </tr>
           </thead>
           <tbody className="divide-y divide-outline-variant">{rows.map(renderRow)}</tbody>
         </table>
       </div>
-      <div className="flex items-center justify-between border-t border-outline-variant bg-surface-container-low px-md py-sm">
-        <p className="text-xs text-on-surface-variant">Showing {rows.length} active records</p>
-        <div className="flex gap-xs"><button className="rounded bg-primary px-sm py-xs text-xs text-white">1</button><button className="rounded px-sm py-xs text-xs hover:bg-surface-variant">2</button><button className="rounded px-sm py-xs text-xs hover:bg-surface-variant">3</button></div>
-      </div>
+      <p className="border-t border-outline-variant bg-surface-container-low px-md py-sm text-xs text-on-surface-variant">{rows.length} {rows.length === 1 ? 'record' : 'records'}</p>
     </div>
   );
 }

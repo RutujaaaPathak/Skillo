@@ -7,7 +7,7 @@ export default function FaceVerificationCard({ faceVerification, prohibitedObjec
 
   const {
     status, error, faces, faceCount, countdown, verified,
-    isCentered, isStable, cameraReady, videoRef, reset, modelType,
+    isCentered, isStable, cameraReady, videoRef, modelType,
   } = faceVerification;
 
   useEffect(() => {
@@ -92,16 +92,6 @@ export default function FaceVerificationCard({ faceVerification, prohibitedObjec
 
   return (
     <>
-      <div className="flex justify-between items-center">
-        <div className="flex items-center gap-sm">
-          <Icon name="face" className="text-primary" />
-          <h3 className="text-headline-sm">Face Verification</h3>
-        </div>
-        <span className={`flex items-center gap-xs text-label-md ${verified ? 'text-green-400' : 'text-on-surface-variant'}`}>
-          <Icon name={verified ? 'check_circle' : 'pending'} className="text-sm" fill={verified} />
-          {verified ? 'Verified' : 'Verifying...'}
-        </span>
-      </div>
       <div className="relative rounded-lg overflow-hidden aspect-video bg-black">
         <video ref={videoRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-cover" />
         <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
@@ -134,9 +124,9 @@ export default function FaceVerificationCard({ faceVerification, prohibitedObjec
           </span>
         </div>
         {prohibitedObjects.length > 0 && (
-          <div className="absolute top-md right-md glass-panel px-md py-sm rounded-lg flex items-center gap-sm border border-red-400/50">
-            <Icon name="warning" className="text-sm text-red-400" />
-            <span className="text-label-sm text-red-400 font-bold">
+          <div className="absolute top-md right-md bg-error-container px-md py-sm rounded-lg flex items-center gap-sm border border-error">
+            <Icon name="warning" className="text-sm text-on-error-container" />
+            <span className="text-label-sm text-on-error-container font-bold">
               {statusLabel()}
             </span>
           </div>

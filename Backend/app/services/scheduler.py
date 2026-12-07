@@ -1,48 +1,26 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
-from app.database import engine, SessionLocal
+from app.database import SessionLocal
 from app.models.audit_log import AuditLog
-from app.models.exam import Exam, ExamSession
 from app.models.notification import Notification
 
 scheduler = AsyncIOScheduler()
 
 
 def transition_exam_statuses():
-    """Background job: advance scheduled→active, active→completed + auto-submit."""
+    """Background job: scheduled -> active -> completed, submit and grade
+    sessions whose time is up, mark absent students. The rules live in
+    ExamService.run_status_transitions; this adds audit logs and notices."""
+    from app.services.exam_service import ExamService
+    from app.services.grading import backfill_grades
+    from app.services.notification_service import send_exam_reminders
+
     db: Session = SessionLocal()
     try:
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        changes = []
-
-        for exam in db.query(Exam).filter(Exam.status == "scheduled").all():
-            st = exam.start_time
-            if st.tzinfo:
-                st = st.astimezone(timezone.utc).replace(tzinfo=None)
-            if st <= now:
-                exam.status = "active"
-                changes.append((exam, "scheduled", "active"))
-
-        for exam in db.query(Exam).filter(Exam.status == "active").all():
-            effective_end = exam.end_time + timedelta(minutes=exam.grace_period_minutes or 0)
-            if effective_end.tzinfo:
-                effective_end = effective_end.astimezone(timezone.utc).replace(tzinfo=None)
-            if effective_end <= now:
-                exam.status = "completed"
-                changes.append((exam, "active", "completed"))
-                for s in db.query(ExamSession).filter(
-                    ExamSession.exam_id == exam.id,
-                    ExamSession.status.in_(["downloaded", "started"]),
-                ).all():
-                    s.status = "submitted"
-                    s.submitted_at = now
-                    s.assignment.status = "submitted"
-                    s.assignment.submitted_at = now
-
+        changes = ExamService.run_status_transitions(db)
         if changes:
             for exam, old_status, new_status in changes:
                 db.add(AuditLog(
@@ -57,6 +35,12 @@ def transition_exam_statuses():
                     category="exam",
                 ))
             db.commit()
+        send_exam_reminders(db)
+        # Store scores for submissions made before scores were saved.
+        backfill_grades(db, limit=200)
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 
@@ -69,6 +53,10 @@ def start():
         seconds=30,
         id="transition_exam_statuses",
         replace_existing=True,
+        # Run once at startup too, so statuses are current straight away.
+        next_run_time=datetime.now(timezone.utc),
+        max_instances=1,
+        coalesce=True,
     )
     scheduler.start()
 
