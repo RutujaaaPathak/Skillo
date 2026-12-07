@@ -2,6 +2,10 @@
 
 ### AI-Powered Intelligent Assessment & Academic Integrity Platform
 
+[![Watch the Skillo launch video](docs/skillo-launch.jpg)](docs/skillo-launch.mp4)
+
+<p align="center"><em>▶ Click the image to watch the 20-second launch video</em></p>
+
 Skilio is a next-generation examination and assessment platform designed to ensure secure, fair, and adaptive evaluations in the age of Artificial Intelligence.
 
 Traditional online examination systems struggle to detect modern cheating methods such as AI-generated answers, second-device usage, and answer replication. Skilio addresses these challenges through AI-powered proctoring, behavioral analytics, adaptive testing, voice-based understanding verification, and real-time paper generation.
@@ -146,6 +150,10 @@ Teacher Control Room & Analytics Dashboard
 
 * SQLite (development) / PostgreSQL (production)
 
+Set `DATABASE_URL` in `Backend/.env` to choose one. Skillo creates its tables when it starts. To move existing SQLite data to PostgreSQL, follow the steps at the top of `Backend/copy_to_postgres.py`.
+
+To run the tests on PostgreSQL, set `TEST_DATABASE_URL` to an empty database whose name ends in `_test`. The tests delete everything in it.
+
 ### AI & ML
 
 * OpenAI / LLM integration (AI question generation, equivalent variants)
@@ -157,8 +165,8 @@ Teacher Control Room & Analytics Dashboard
 
 ### Deployment
 
-* Docker
-* Cloud Infrastructure
+* Docker Compose: see `DEPLOY.md`
+* coturn, optional, for live video between networks: see `coturn/README.md`
 
 ---
 
