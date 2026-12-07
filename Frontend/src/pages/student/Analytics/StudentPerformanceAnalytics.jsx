@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import StudentLayout from '../../../components/StudentLayout.jsx';
 import Icon from '../../../components/Icon.jsx';
 import { examService } from '../../../services/examService.js';
+import PracticeLink from '../../../components/PracticeLink.jsx';
+import { usePracticeTopics } from '../../../hooks/usePracticeTopics.js';
 
 function Skeleton({ className = '' }) {
   return <div className={`animate-pulse bg-surface-container-high rounded-xl ${className}`} />;
@@ -16,6 +18,7 @@ export default function StudentPerformanceAnalytics() {
   const [weeklyProgress, setWeeklyProgress] = useState(null);
   const [learningStreak, setLearningStreak] = useState(null);
   const [topicMastery, setTopicMastery] = useState(null);
+  const practiceTopics = usePracticeTopics();
   const [ranking, setRanking] = useState(null);
   const [integrity, setIntegrity] = useState(null);
 
@@ -289,9 +292,12 @@ export default function StudentPerformanceAnalytics() {
                           <div className={`h-full rounded-full ${barColor} transition-all`}
                             style={{ width: `${Math.min(t.average_score || 0, 100)}%` }} />
                         </div>
-                        <p className="text-label-xs text-on-surface-variant mt-1">
-                          {t.correct_count}/{t.total_questions} correct
-                        </p>
+                        <div className="flex justify-between items-center gap-sm mt-1">
+                          <p className="text-label-xs text-on-surface-variant">
+                            {t.correct_count}/{t.total_questions} correct
+                          </p>
+                          <PracticeLink topics={practiceTopics} subject={t.subject} topic={t.topic} />
+                        </div>
                       </div>
                     );
                   })}

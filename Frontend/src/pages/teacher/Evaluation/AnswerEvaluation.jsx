@@ -1,262 +1,453 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import TeacherShell, { Icon } from '../../../components/TeacherShell.jsx'
-import { evaluationService } from '../../../services/evaluationService.js'
+import { teacherService } from '../../../services/teacherService.js'
 
-function DashboardCard({ icon, label, children, className = '' }) {
-  return <div className={`bg-surface-container-lowest p-md rounded-xl border border-outline-variant shadow-sm ${className}`}>
-    {label && <div className="flex items-center gap-sm text-secondary mb-base"><Icon className="text-[20px]">{icon}</Icon><span className="text-label-sm font-semibold">{label}</span></div>}
-    {children}
-  </div>
+// Marking written answers: one question at a time across every student,
+// which is quicker and fairer than marking paper by paper.
+
+const VERDICT = {
+  exact: { label: 'Matches the model answer', cls: 'bg-tertiary-fixed text-on-tertiary-container' },
+  likely: { label: 'Has all key words', cls: 'bg-tertiary-fixed text-on-tertiary-container' },
+  unsure: { label: 'Needs your judgement', cls: 'bg-secondary-fixed text-on-secondary-fixed' },
+  blank: { label: 'Left blank', cls: 'bg-surface-container-high text-on-surface-variant' },
 }
 
-function EmptyState({ message, action }) {
-  return <div className="flex flex-col items-center justify-center py-xxl text-center">
-    <Icon className="text-5xl text-outline mb-md">assignment</Icon>
-    <p className="text-on-surface-variant text-body-sm mb-md">{message}</p>
-    {action}
-  </div>
+const fmt = (n) => (n == null ? '—' : Number.isInteger(n) ? String(n) : n.toFixed(1))
+
+function markSteps(max) {
+  const step = max <= 5 ? 0.5 : 1
+  if (max > 20) return null
+  const steps = []
+  for (let v = 0; v <= max + 1e-9; v += step) steps.push(Math.round(v * 2) / 2)
+  return steps
 }
 
-export default function EvaluationDashboard({ page, setPage }) {
-  const [examId, setExamId] = useState(null)
-  const [dashboard, setDashboard] = useState(null)
-  const [queue, setQueue] = useState([])
-  const [queueTotal, setQueueTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [queueLoading, setQueueLoading] = useState(true)
-  const [queuePage, setQueuePage] = useState(1)
-  const [queueSearch, setQueueSearch] = useState('')
-  const [queueFilter, setQueueFilter] = useState('all')
-  const [error, setError] = useState(null)
+function isTyping(el) {
+  return el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.isContentEditable)
+}
+
+// The portal opens this page as /teacher/evaluation?id=<examId>.
+function examIdFromUrl() {
+  const id = Number(new URLSearchParams(window.location.search).get('id'))
+  return Number.isInteger(id) && id > 0 ? id : null
+}
+
+export default function AnswerEvaluation({ page, setPage }) {
+  const [exams, setExams] = useState(null)
+  const [chosenExamId, setChosenExamId] = useState(examIdFromUrl)
+  const [detail, setDetail] = useState(null)
+  const [chosenQuestionId, setChosenQuestionId] = useState(null)
+  // Answers for one question, tagged with the exam and question they belong to.
+  const [loaded, setLoaded] = useState({ key: null, answers: [] })
+  const [queue, setQueue] = useState({ key: null, ids: [], filter: 'todo' })
+  const [index, setIndex] = useState(0)
+  const [hideNames, setHideNames] = useState(() => localStorage.getItem('marking_hide_names') === '1')
+  const [saving, setSaving] = useState(false)
+  const [loadError, setLoadError] = useState('')
+
+  // ── Loading ──
+  const loadExams = useCallback(() => teacherService.getMarkingExams()
+    .then(list => { setExams(list); return list })
+    .catch(err => { setLoadError(err.message || 'Could not load exams.'); setExams([]); return [] }), [])
+  useEffect(() => { loadExams() }, [loadExams])
+
+  const examId = chosenExamId ?? exams?.[0]?.exam_id ?? null
+
+  const loadDetail = useCallback((id) => teacherService.getMarkingExam(id)
+    .then(d => setDetail(d))
+    .catch(err => setLoadError(err.message || 'Could not load this exam.')), [])
+  useEffect(() => { if (examId) loadDetail(examId) }, [examId, loadDetail])
+
+  const detailReady = !!detail && detail.exam_id === examId
+  const questions = detailReady ? detail.questions : []
+  const firstToMark = questions.find(q => q.to_mark > 0) || questions[0]
+  const questionId = questions.some(q => q.question_id === chosenQuestionId) ? chosenQuestionId : (firstToMark?.question_id ?? null)
+  const question = questions.find(q => q.question_id === questionId) || null
+  const key = examId && questionId ? `${examId}:${questionId}` : null
 
   useEffect(() => {
-    const id = localStorage.getItem('active_exam_id')
-    if (id) setExamId(parseInt(id))
-  }, [])
+    if (!key) return
+    const [eid, qid] = key.split(':').map(Number)
+    let cancelled = false
+    teacherService.getMarkingAnswers(eid, qid)
+      .then(res => {
+        if (cancelled) return
+        // Stay on this question once it is open, even after its last
+        // answer is marked; the teacher moves on from the finish panel.
+        setChosenQuestionId(qid)
+        setLoaded({ key, answers: res.answers })
+        // Nothing left to mark: show every answer instead of an empty list.
+        const filter = res.answers.some(a => a.to_mark) ? 'todo' : 'all'
+        setQueue({ key, filter, ids: res.answers.filter(a => filter === 'all' || a.to_mark).map(a => a.answer_id) })
+        setIndex(0)
+      })
+      .catch(err => { if (!cancelled) setLoadError(err.message || 'Could not load answers.') })
+    return () => { cancelled = true }
+  }, [key])
 
-  useEffect(() => {
-    if (!examId) return
-    setLoading(true)
-    setError(null)
-    evaluationService.getDashboard(examId)
-      .then(setDashboard)
-      .catch(err => setError(err?.detail || 'Failed to load evaluation dashboard'))
-      .finally(() => setLoading(false))
-  }, [examId])
+  const ready = loaded.key === key && queue.key === key
+  const answers = useMemo(() => (ready ? loaded.answers : []), [ready, loaded.answers])
+  const ids = ready ? queue.ids : []
+  const filter = queue.filter
+  const byId = useMemo(() => Object.fromEntries(answers.map(a => [a.answer_id, a])), [answers])
+  const current = ids.length && index < ids.length ? byId[ids[index]] : null
+  const finished = ids.length > 0 && index >= ids.length
 
-  useEffect(() => {
-    if (!examId) return
-    setQueueLoading(true)
-    const params = { page: queuePage, per_page: 20, status: queueFilter }
-    if (queueSearch) params.search = queueSearch
-    evaluationService.getQueue(examId, params)
-      .then(data => { setQueue(data.items || []); setQueueTotal(data.total || 0) })
-      .catch(() => setQueue([]))
-      .finally(() => setQueueLoading(false))
-  }, [examId, queuePage, queueFilter, queueSearch])
+  // Stable anonymous labels: same student, same label, on every question.
+  const paperLabel = useMemo(() => {
+    const sids = [...new Set(answers.map(a => a.student_id))].sort((a, b) => a - b)
+    return Object.fromEntries(sids.map((id, i) => [id, `Paper ${i + 1}`]))
+  }, [answers])
 
-  const handleStudentClick = (studentId) => {
-    localStorage.setItem('active_student_id', studentId)
-    setPage('evaluationWorkspace')
+  const switchFilter = (which) => {
+    setQueue({ key, filter: which, ids: answers.filter(a => which === 'all' || a.to_mark).map(a => a.answer_id) })
+    setIndex(0)
+  }
+  const chooseExam = (id) => { setChosenExamId(id); setChosenQuestionId(null) }
+  const toggleNames = () => {
+    setHideNames(v => {
+      localStorage.setItem('marking_hide_names', v ? '0' : '1')
+      return !v
+    })
   }
 
-  const handleFinalReview = () => {
-    setPage('finalReview')
-  }
+  // ── Saving ──
+  const submitMark = useCallback(async (answerId, marks, comment) => {
+    setSaving(true)
+    try {
+      const res = await teacherService.markAnswer(answerId, marks, comment)
+      setLoaded(prev => ({ ...prev, answers: prev.answers.map(a => (a.answer_id === res.answer.answer_id ? res.answer : a)) }))
+      loadDetail(examId)
+      loadExams()
+      return null
+    } catch (err) {
+      return err.message || 'Could not save this mark.'
+    } finally {
+      setSaving(false)
+    }
+  }, [examId, loadDetail, loadExams])
 
-  const statusBadge = (status) => {
-    if (status === 'evaluated') return <span className="px-sm py-xs bg-green-100 text-green-700 rounded-full text-label-sm font-bold flex items-center gap-xs w-fit"><Icon className="text-[14px]">check_circle</Icon> Complete</span>
-    if (status === 'flagged') return <span className="px-sm py-xs bg-error-container text-on-error-container rounded-full text-label-sm font-bold flex items-center gap-xs w-fit"><Icon className="text-[14px]">flag</Icon> Flagged</span>
-    if (status === 'in_progress') return <span className="px-sm py-xs bg-secondary-container text-secondary rounded-full text-label-sm font-bold flex items-center gap-xs w-fit"><Icon className="text-[14px]">edit</Icon> In Progress</span>
-    if (status === 'not_submitted') return <span className="px-sm py-xs bg-surface-container-high text-outline rounded-full text-label-sm font-bold flex items-center gap-xs w-fit"><Icon className="text-[14px]">block</Icon> Not Submitted</span>
-    return <span className="px-sm py-xs bg-surface-container-high text-on-surface-variant rounded-full text-label-sm font-bold flex items-center gap-xs w-fit"><Icon className="text-[14px]">schedule</Icon> Pending</span>
-  }
+  const goPrev = useCallback(() => setIndex(i => Math.max(i - 1, 0)), [])
+  const goNext = useCallback(() => setIndex(i => Math.min(i + 1, ids.length)), [ids.length])
 
-  const totalPages = Math.ceil(queueTotal / 20)
+  const nextQuestion = questions.find(q => q.question_id !== questionId && q.to_mark > 0)
+  const exam = exams?.find(e => e.exam_id === examId)
 
-  return <TeacherShell page={page} setPage={setPage} title="Evaluation Dashboard">
-    <div className="max-w-[1280px] w-full mx-auto">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-md mb-xl">
+  // ── Render ──
+  return (
+    <TeacherShell page={page} setPage={setPage} title="Marking">
+      <div className="flex flex-wrap justify-between items-end gap-md mb-lg">
         <div>
-          <div className="flex items-center gap-sm text-label-sm text-on-surface-variant mb-xs">
-            <button onClick={() => setPage('reports')} className="hover:text-primary transition-colors">Exams</button>
-            <Icon className="text-[14px]">chevron_right</Icon>
-            <span className="text-primary font-bold">{dashboard?.exam_title || 'Loading...'}</span>
-          </div>
-          <h3 className="text-3xl md:text-4xl font-bold text-on-surface leading-tight tracking-tight">
-            {dashboard?.exam_title || 'Exam Evaluation'}
-          </h3>
-          <div className="flex items-center gap-md mt-sm text-on-surface-variant font-label-md flex-wrap">
-            {dashboard?.subject && <span className="flex items-center gap-xs"><Icon className="text-[18px]">book</Icon> {dashboard.subject}</span>}
-            {dashboard?.class_name && <span className="flex items-center gap-xs"><Icon className="text-[18px]">groups</Icon> {dashboard.class_name}</span>}
-            <span className="flex items-center gap-xs"><Icon className="text-[18px]">person</Icon> {dashboard?.total_students || 0} Students</span>
-            <span className="flex items-center gap-xs"><Icon className="text-[18px]">grade</Icon> {dashboard?.total_marks || 0} Marks</span>
-          </div>
+          <h1 className="text-4xl font-extrabold text-primary">Marking</h1>
+          <p className="text-on-surface-variant">Mark written answers one question at a time. Scores update as you save.</p>
         </div>
-        <div className="bg-surface-container-lowest p-md rounded-xl border border-outline-variant shadow-sm min-w-[200px]">
-          <div className="flex justify-between items-center mb-sm">
-            <span className="text-label-md font-bold text-on-surface">Evaluation Progress</span>
-            <span className="text-label-md font-bold text-primary">{dashboard?.progress_pct || 0}%</span>
-          </div>
-          <div className="w-full h-2 bg-surface-container rounded-full overflow-hidden mb-xs">
-            <div className="h-full bg-primary transition-all duration-700 rounded-full" style={{ width: `${dashboard?.progress_pct || 0}%` }}></div>
-          </div>
-          <p className="text-label-sm text-on-surface-variant text-right">{dashboard?.evaluated_count || 0} of {dashboard?.submitted_count || 0} graded</p>
-        </div>
+        {exams?.length > 0 && (
+          <label className="flex flex-col gap-xs text-xs font-bold text-on-surface-variant">
+            Exam
+            <select value={examId ?? ''} onChange={e => chooseExam(Number(e.target.value))} className="input h-10 min-w-[16rem]">
+              {exams.map(e => (
+                <option key={e.exam_id} value={e.exam_id}>
+                  {e.title} — {e.to_mark > 0 ? `${e.to_mark} to mark` : 'all marked'}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
-      {error ? (
-        <div className="card p-xl text-center">
-          <Icon className="text-4xl text-error mb-md">error</Icon>
-          <p className="text-error font-bold mb-sm">Failed to load dashboard</p>
-          <p className="text-on-surface-variant text-sm mb-md">{error}</p>
-          <button onClick={() => window.location.reload()} className="btn-primary px-md py-sm">Retry</button>
-        </div>
-      ) : loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-md mb-xl">
-          {[1, 2, 3, 4].map(i => <div key={i} className="bg-surface-container-lowest p-md rounded-xl border border-outline-variant animate-pulse"><div className="h-4 bg-surface-container-high rounded w-1/2 mb-md"></div><div className="h-8 bg-surface-container-high rounded w-1/3 mb-md"></div><div className="h-4 bg-surface-container-high rounded w-3/4"></div></div>)}
+      {loadError && (
+        <p role="alert" className="card p-md mb-md text-error font-bold">{loadError}</p>
+      )}
+
+      {exams === null ? (
+        <p className="text-on-surface-variant py-xl text-center" role="status">Loading exams...</p>
+      ) : exams.length === 0 ? (
+        <div className="card p-xl text-center max-w-xl mx-auto">
+          <Icon className="text-5xl text-on-surface-variant">task_alt</Icon>
+          <h2 className="text-xl font-bold text-primary mt-md">Nothing to mark</h2>
+          <p className="text-on-surface-variant mt-xs">
+            Written answers appear here once students submit an exam with short or long answer questions.
+            Multiple-choice questions are marked automatically.
+          </p>
         </div>
       ) : (
-        <>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-md mb-xl">
-            <DashboardCard icon="send" label="Submissions">
-              <p className="text-2xl font-bold text-on-surface">{dashboard?.submitted_count || 0}</p>
-              <div className="mt-md pt-md border-t border-outline-variant flex justify-between">
-                <div><p className="text-label-sm text-outline">Evaluated</p><p className="text-label-md font-bold text-on-surface">{dashboard?.evaluated_count || 0}</p></div>
-                <div className="text-right"><p className="text-label-sm text-outline">Pending</p><p className="text-label-md font-bold text-error">{dashboard?.pending_count || 0}</p></div>
-              </div>
-            </DashboardCard>
-            <DashboardCard icon="analytics" label="Performance Avg">
-              <p className="text-2xl font-bold text-on-surface">{dashboard?.avg_score || 0} <span className="text-body-sm text-outline">/ 100</span></p>
-              <div className="mt-md bg-primary/5 rounded-lg p-sm">
-                <p className="text-label-sm text-on-primary-fixed-variant flex items-center gap-xs">
-                  <Icon className="text-[14px]">trending_up</Icon>
-                  Average score across submissions
-                </p>
-              </div>
-            </DashboardCard>
-            <DashboardCard icon="batch_prediction" label="Evaluation Method">
-              <div className="space-y-md">
-                <div><div className="flex justify-between text-label-sm mb-xs"><span>Auto-Graded</span><span className="font-bold">{dashboard?.auto_graded_pct || 0}%</span></div><div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden"><div className="h-full bg-primary rounded-full" style={{ width: `${dashboard?.auto_graded_pct || 0}%` }}></div></div></div>
-                <div><div className="flex justify-between text-label-sm mb-xs"><span>Manual</span><span className="font-bold">{dashboard?.manual_pct || 0}%</span></div><div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden"><div className="h-full bg-secondary rounded-full" style={{ width: `${dashboard?.manual_pct || 0}%` }}></div></div></div>
-              </div>
-            </DashboardCard>
-            <DashboardCard icon="swap_vert" label="Score Range">
-              <div className="flex items-center gap-lg">
-                <div><p className="text-label-sm text-outline">Highest</p><p className="text-xl font-bold text-on-surface">{dashboard?.highest_score || 0}</p></div>
-                <div className="h-10 w-px bg-outline-variant"></div>
-                <div><p className="text-label-sm text-outline">Lowest</p><p className="text-xl font-bold text-error">{dashboard?.lowest_score || 0}</p></div>
-              </div>
-            </DashboardCard>
-          </div>
+        <div className="grid grid-cols-1 lg:grid-cols-[16rem_1fr] gap-gutter items-start">
+          {/* Questions */}
+          <nav aria-label="Written questions" className="card p-sm lg:sticky lg:top-24">
+            <p className="px-sm pt-xs pb-sm text-xs font-bold text-on-surface-variant">
+              {exam ? `${exam.submitted_count} paper${exam.submitted_count === 1 ? '' : 's'} submitted` : ' '}
+            </p>
+            {!detailReady ? (
+              <p className="px-sm py-md text-sm text-on-surface-variant">Loading questions...</p>
+            ) : questions.map(q => {
+              const active = q.question_id === questionId
+              return (
+                <button
+                  key={q.question_id}
+                  onClick={() => setChosenQuestionId(q.question_id)}
+                  aria-current={active ? 'true' : undefined}
+                  className={`w-full text-left px-sm py-sm rounded-lg mb-xs ${active ? 'bg-surface-container-high' : 'hover:bg-surface-container-low'}`}
+                >
+                  <div className="flex items-center justify-between gap-sm">
+                    <span className="font-bold text-primary">Q{q.number}</span>
+                    {q.to_mark > 0
+                      ? <span className="pill bg-secondary-fixed text-on-secondary-fixed text-xs">{q.to_mark} to mark</span>
+                      : <span className="pill bg-tertiary-fixed text-on-tertiary-container text-xs">Done</span>}
+                  </div>
+                  <p className="text-xs text-on-surface-variant mt-xs line-clamp-2">{q.question_text}</p>
+                </button>
+              )
+            })}
+          </nav>
 
-          <section className="bg-surface-container-lowest rounded-2xl border border-outline-variant overflow-hidden">
-            <div className="p-lg border-b border-outline-variant flex flex-col md:flex-row md:items-center justify-between gap-md">
-              <div>
-                <h4 className="text-xl font-bold text-on-surface">Evaluation Queue</h4>
-                <p className="text-body-sm text-outline">Review and validate student submissions</p>
-              </div>
-              <div className="flex items-center gap-sm flex-wrap">
-                <div className="flex bg-surface-container p-1 rounded-lg">
-                  {['all', 'pending', 'evaluated', 'flagged'].map(f => (
-                    <button key={f} onClick={() => { setQueueFilter(f); setQueuePage(1) }}
-                      className={`px-md py-xs rounded-md text-label-sm font-medium transition-colors ${queueFilter === f ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-primary'}`}>
-                      {f === 'all' ? 'All' : f.charAt(0).toUpperCase() + f.slice(1)}
+          <div className="space-y-gutter min-w-0">
+            {question && (
+              <section className="card p-md">
+                <div className="flex flex-wrap items-start justify-between gap-sm">
+                  <h2 className="text-lg font-bold text-primary">Q{question.number}. {question.question_text}</h2>
+                  <span className="pill bg-primary-fixed text-primary">Out of {fmt(question.max_marks)}</span>
+                </div>
+                <div className="mt-md grid md:grid-cols-2 gap-md">
+                  <div className="rounded-lg bg-surface-container-low p-sm">
+                    <p className="text-xs font-bold text-on-surface-variant">Model answer</p>
+                    <p className="mt-xs text-on-surface whitespace-pre-wrap">{question.model_answer || 'No model answer saved for this question.'}</p>
+                  </div>
+                  {question.explanation && (
+                    <div className="rounded-lg bg-surface-container-low p-sm">
+                      <p className="text-xs font-bold text-on-surface-variant">Marking notes</p>
+                      <p className="mt-xs text-on-surface whitespace-pre-wrap">{question.explanation}</p>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {question && (
+              <div className="flex flex-wrap items-center justify-between gap-sm">
+                <div className="inline-flex rounded-lg border border-outline-variant overflow-hidden" role="group" aria-label="Which answers">
+                  {[['todo', `To mark (${question.to_mark})`], ['all', `All answers (${question.answered})`]].map(([key, label]) => (
+                    <button key={key} onClick={() => switchFilter(key)} aria-pressed={filter === key}
+                      className={`px-md py-xs text-sm font-bold ${filter === key ? 'bg-primary text-on-primary' : 'bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low'}`}>
+                      {label}
                     </button>
                   ))}
                 </div>
-                <div className="relative">
-                  <Icon className="absolute left-2 top-1/2 -translate-y-1/2 text-outline text-sm">search</Icon>
-                  <input value={queueSearch} onChange={e => { setQueueSearch(e.target.value); setQueuePage(1) }}
-                    className="pl-7 pr-sm py-1 border border-outline-variant rounded-lg text-sm bg-surface-container w-36 focus:ring-primary focus:border-primary" placeholder="Search..." />
+                <label className="flex items-center gap-xs text-sm text-on-surface-variant cursor-pointer">
+                  <input type="checkbox" checked={hideNames} onChange={toggleNames} />
+                  Hide student names
+                </label>
+              </div>
+            )}
+
+            {question && ready && ids.length === 0 && answers.length > 0 && (
+              <div className="card p-lg text-center">
+                <p className="font-bold text-primary">No answers to mark here.</p>
+                <button onClick={() => switchFilter('all')} className="btn-secondary px-md py-sm mt-md">Show all answers</button>
+              </div>
+            )}
+
+            {question && !ready && !loadError && (
+              <p className="text-on-surface-variant" role="status">Loading answers...</p>
+            )}
+
+            {finished && (
+              <div className="card p-lg text-center">
+                <Icon className="text-5xl text-on-tertiary-container">task_alt</Icon>
+                <h2 className="text-xl font-bold text-primary mt-sm">
+                  {question.to_mark === 0 ? `Q${question.number} is fully marked` : `You reached the end of this list`}
+                </h2>
+                <p className="text-on-surface-variant mt-xs">
+                  {question.marked} of {question.answered} answers marked by you
+                  {question.marked < question.answered ? '; the rest keep the automatic mark.' : '.'}
+                </p>
+                <div className="flex flex-wrap justify-center gap-sm mt-md">
+                  <button onClick={() => setIndex(0)} className="btn-secondary px-md py-sm">Go back through them</button>
+                  {nextQuestion && (
+                    <button onClick={() => setChosenQuestionId(nextQuestion.question_id)} className="btn-primary px-md py-sm">
+                      Next question: Q{nextQuestion.number}
+                    </button>
+                  )}
                 </div>
               </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-surface-container/50 border-b border-outline-variant">
-                    <th className="px-lg py-md text-label-sm text-outline uppercase tracking-wider font-bold">Student Name</th>
-                    <th className="px-lg py-md text-label-sm text-outline uppercase tracking-wider font-bold">Student ID</th>
-                    <th className="px-lg py-md text-label-sm text-outline uppercase tracking-wider font-bold">Auto Score</th>
-                    <th className="px-lg py-md text-label-sm text-outline uppercase tracking-wider font-bold">Manual Score</th>
-                    <th className="px-lg py-md text-label-sm text-outline uppercase tracking-wider font-bold">Final Score</th>
-                    <th className="px-lg py-md text-label-sm text-outline uppercase tracking-wider font-bold">Status</th>
-                    <th className="px-lg py-md text-label-sm text-outline uppercase tracking-wider font-bold">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-variant">
-                  {queueLoading ? (
-                    Array.from({ length: 5 }).map((_, i) => (
-                      <tr key={i}>{Array.from({ length: 7 }).map((_, j) => <td key={j} className="px-lg py-md"><div className="h-4 bg-surface-container-high rounded animate-pulse w-3/4" /></td>)}</tr>
-                    ))
-                  ) : queue.length === 0 ? (
-                    <tr><td colSpan={7} className="px-lg py-xxl text-center">
-                      <EmptyState message={queueSearch ? 'No students match your search.' : 'No submissions to evaluate yet.'} />
-                    </td></tr>
-                  ) : queue.map(s => (
-                    <tr key={s.student_id} className="hover:bg-surface-container-low transition-colors group">
-                      <td className="px-lg py-md">
-                        <div className="flex items-center gap-sm">
-                          <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-label-sm">
-                            {s.student_name?.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() || '?'}
-                          </div>
-                          <span className="font-bold text-on-surface">{s.student_name}</span>
-                        </div>
-                      </td>
-                      <td className="px-lg py-md text-on-surface-variant">{s.student_code}</td>
-                      <td className="px-lg py-md">{s.auto_score != null ? `${s.auto_score} / ${s.total_marks}` : '—'}</td>
-                      <td className="px-lg py-md">{s.manual_score != null ? `${s.manual_score} / ${s.total_marks}` : <span className="text-outline italic">Pending</span>}</td>
-                      <td className="px-lg py-md"><span className="font-bold">{s.final_score != null ? s.final_score : <span className="text-outline">--</span>}</span></td>
-                      <td className="px-lg py-md">{statusBadge(s.status)}</td>
-                      <td className="px-lg py-md">
-                        {s.status === 'not_submitted' ? (
-                          <span className="text-label-sm text-outline italic">No submission</span>
-                        ) : s.status === 'flagged' ? (
-                          <button onClick={() => handleStudentClick(s.student_id)} className="text-error hover:underline font-label-md">Check Violation</button>
-                        ) : s.evaluated_count > 0 ? (
-                          <button onClick={() => handleStudentClick(s.student_id)} className="text-primary hover:underline font-label-md">Review</button>
-                        ) : (
-                          <button onClick={() => handleStudentClick(s.student_id)} className="bg-primary text-on-primary px-md py-xs rounded-lg text-label-sm hover:opacity-90">Grade Now</button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="p-lg bg-surface-container-lowest border-t border-outline-variant flex items-center justify-between">
-              <p className="text-body-sm text-outline">Showing {queue.length} of {queueTotal} student records</p>
-              <div className="flex items-center gap-sm">
-                <button disabled={queuePage <= 1} onClick={() => setQueuePage(p => p - 1)}
-                  className="p-sm border border-outline-variant rounded-lg disabled:opacity-30 hover:bg-surface-container transition-colors">
-                  <Icon>chevron_left</Icon>
-                </button>
-                {Array.from({ length: Math.min(totalPages, 5) }).map((_, i) => {
-                  const pageNum = i + 1
-                  return <button key={pageNum} onClick={() => setQueuePage(pageNum)}
-                    className={`px-md py-sm rounded-lg text-label-md font-medium transition-colors ${queuePage === pageNum ? 'bg-surface-container font-bold' : 'hover:bg-surface-container'}`}>
-                    {pageNum}
-                  </button>
-                })}
-                {totalPages > 5 && <span className="text-outline">...</span>}
-                <button disabled={queuePage >= totalPages} onClick={() => setQueuePage(p => p + 1)}
-                  className="p-sm border border-outline-variant rounded-lg disabled:opacity-30 hover:bg-surface-container transition-colors">
-                  <Icon>chevron_right</Icon>
-                </button>
-              </div>
-            </div>
-          </section>
+            )}
 
-          <div className="flex justify-end mt-lg">
-            <button onClick={handleFinalReview}
-              className="bg-primary text-on-primary px-xl py-md rounded-xl text-headline-sm font-bold shadow-lg hover:shadow-primary/20 transition-all active:scale-95 flex items-center gap-md">
-              <Icon>analytics</Icon>
-              Final Review & Reports
-            </button>
+            {current && question && (
+              <AnswerCard
+                key={current.answer_id}
+                answer={current}
+                question={question}
+                label={hideNames ? paperLabel[current.student_id] : `${current.student_name}${current.roll_number ? ` · ${current.roll_number}` : ''}`}
+                position={`${index + 1} of ${ids.length}`}
+                saving={saving}
+                onSubmit={submitMark}
+                onPrev={goPrev}
+                onNext={goNext}
+                canPrev={index > 0}
+              />
+            )}
           </div>
-        </>
+        </div>
       )}
-    </div>
-  </TeacherShell>
+    </TeacherShell>
+  )
+}
+
+function Highlighted({ text, words }) {
+  if (!text) return <span className="italic text-on-surface-variant">No answer written.</span>
+  const keys = new Set(words)
+  const parts = text.split(/(\b[A-Za-z0-9]+\b)/)
+  return parts.map((p, i) => (keys.has(p.toLowerCase())
+    ? <mark key={i} className="bg-tertiary-fixed text-on-tertiary-container rounded px-0.5">{p}</mark>
+    : <span key={i}>{p}</span>))
+}
+
+function AnswerCard({ answer, question, label, position, saving, onSubmit, onPrev, onNext, canPrev }) {
+  const [draft, setDraft] = useState({ marks: answer.teacher_marks ?? '', comment: answer.teacher_comment ?? '' })
+  const [error, setError] = useState('')
+  const max = question.max_marks
+
+  const onSave = useCallback(async () => {
+    if (saving) return
+    if (draft.marks === '' || draft.marks === null || Number.isNaN(Number(draft.marks))) {
+      setError('Choose a mark first.')
+      return
+    }
+    const value = Number(draft.marks)
+    if (value < 0 || value > max) {
+      setError(`Marks must be between 0 and ${fmt(max)}.`)
+      return
+    }
+    setError('')
+    const problem = await onSubmit(answer.answer_id, value, draft.comment)
+    if (problem) setError(problem)
+    else onNext()
+  }, [saving, draft, max, onSubmit, answer.answer_id, onNext])
+
+  const onClear = async () => {
+    const problem = await onSubmit(answer.answer_id, null, null)
+    if (problem) setError(problem)
+    else setDraft({ marks: '', comment: '' })
+  }
+
+  // Keyboard: digits set the mark, H adds a half, S takes the suggestion,
+  // Enter saves and moves on, arrows move between answers.
+  const saveRef = useRef(onSave)
+  useEffect(() => { saveRef.current = onSave }, [onSave])
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.key === 'Enter' && e.target?.tagName === 'TEXTAREA' && !e.shiftKey) {
+        e.preventDefault()
+        saveRef.current()
+        return
+      }
+      if (isTyping(e.target)) return
+      if (/^[0-9]$/.test(e.key) && Number(e.key) <= max) {
+        setDraft(d => ({ ...d, marks: Number(e.key) }))
+      } else if (e.key === 'h' || e.key === '.') {
+        setDraft(d => {
+          const v = Number(d.marks || 0) + 0.5
+          return v <= max ? { ...d, marks: v } : d
+        })
+      } else if (e.key === 's') {
+        setDraft(d => ({ ...d, marks: answer.suggested_marks }))
+      } else if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') {
+        e.preventDefault()
+        saveRef.current()
+      } else if (e.key === 'ArrowRight') {
+        onNext()
+      } else if (e.key === 'ArrowLeft') {
+        onPrev()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [max, answer.suggested_marks, onNext, onPrev])
+
+  const verdict = VERDICT[answer.auto_verdict] || VERDICT.unsure
+  const steps = markSteps(question.max_marks)
+  const marked = answer.teacher_marks != null
+
+  return (
+    <section className="card p-md" aria-label={`Answer from ${label}`}>
+      <div className="flex flex-wrap items-center justify-between gap-sm">
+        <div className="flex items-center gap-sm">
+          <Icon className="text-primary">person</Icon>
+          <span className="font-bold text-primary">{label}</span>
+          <span className="text-xs text-on-surface-variant">{answer.word_count} words</span>
+        </div>
+        <span className="text-sm text-on-surface-variant">{position}</span>
+      </div>
+
+      <div className="mt-md rounded-lg border border-outline-variant p-md text-on-surface leading-relaxed whitespace-pre-wrap">
+        <Highlighted text={answer.answer_text} words={answer.key_words_found} />
+      </div>
+
+      <div className="mt-sm flex flex-wrap items-center gap-xs text-xs">
+        <span className={`pill ${verdict.cls}`}>{verdict.label}</span>
+        {answer.key_words_missing.length > 0 && (
+          <span className="text-on-surface-variant">
+            Missing key words: <b className="text-on-surface">{answer.key_words_missing.join(', ')}</b>
+          </span>
+        )}
+      </div>
+
+      <div className="mt-md border-t border-outline-variant pt-md space-y-sm">
+        <div className="flex flex-wrap items-end gap-sm">
+          {steps ? (
+            <div className="flex flex-wrap gap-xs" role="radiogroup" aria-label="Marks">
+              {steps.map(v => {
+                const on = draft.marks !== '' && Number(draft.marks) === v
+                return (
+                  <button key={v} role="radio" aria-checked={on} onClick={() => setDraft(d => ({ ...d, marks: v }))}
+                    className={`min-w-11 h-11 px-sm rounded-lg border-2 font-bold ${on ? 'bg-primary text-on-primary border-primary' : 'border-outline-variant hover:bg-surface-container-low'}`}>
+                    {fmt(v)}
+                  </button>
+                )
+              })}
+            </div>
+          ) : (
+            <label className="text-xs font-bold text-on-surface-variant">
+              Marks (out of {fmt(question.max_marks)})
+              <input type="number" min="0" max={question.max_marks} step="0.5" value={draft.marks}
+                onChange={e => setDraft(d => ({ ...d, marks: e.target.value }))} className="input h-11 w-28 block mt-xs" />
+            </label>
+          )}
+          <button onClick={() => setDraft(d => ({ ...d, marks: answer.suggested_marks }))}
+            className="h-11 px-md rounded-lg border border-dashed border-outline text-sm hover:bg-surface-container-low">
+            Use suggestion: {fmt(answer.suggested_marks)}
+          </button>
+        </div>
+
+        <label className="block text-xs font-bold text-on-surface-variant">
+          Comment for the student (optional)
+          <textarea value={draft.comment} onChange={e => setDraft(d => ({ ...d, comment: e.target.value }))}
+            maxLength={2000} rows={2} className="input mt-xs block w-full min-h-14"
+            placeholder="e.g. Good start — also explain why the reaction needs sunlight." />
+        </label>
+
+        {error && <p role="alert" className="text-error text-sm font-bold">{error}</p>}
+
+        <div className="flex flex-wrap items-center justify-between gap-sm">
+          <div className="flex gap-xs">
+            <button onClick={onPrev} disabled={!canPrev} className="btn-secondary px-md py-sm disabled:opacity-40">Previous</button>
+            <button onClick={onNext} className="btn-secondary px-md py-sm">Skip</button>
+            {marked && (
+              <button onClick={onClear} disabled={saving} className="px-md py-sm text-sm text-on-surface-variant underline">
+                Remove my mark
+              </button>
+            )}
+          </div>
+          <button onClick={onSave} disabled={saving} className="btn-primary px-lg py-sm disabled:opacity-50">
+            {saving ? 'Saving...' : 'Save and next'}
+          </button>
+        </div>
+
+        <p className="text-xs text-on-surface-variant">
+          Keys: <kbd>0</kbd>–<kbd>9</kbd> set the mark, <kbd>H</kbd> adds a half, <kbd>S</kbd> uses the suggestion,
+          {' '}<kbd>Enter</kbd> saves and moves on, <kbd>←</kbd> <kbd>→</kbd> move between answers.
+        </p>
+      </div>
+    </section>
+  )
 }

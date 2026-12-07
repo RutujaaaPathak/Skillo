@@ -1,7 +1,14 @@
 import { useState, useEffect, useCallback } from 'react'
 import TeacherShell, { Icon } from '../../../components/TeacherShell.jsx'
+import CopyCode from '../../../components/CopyCode.jsx'
 import { classService } from '../../../services/classService.js'
 import { examService } from '../../../services/examService.js'
+
+const TABS = [
+  ['overview', 'Overview', 'dashboard'],
+  ['students', 'Students', 'people'],
+  ['exams', 'Exams', 'assignment'],
+]
 
 export default function ManageClass({ page, setPage, pageRef }) {
   const classId = pageRef?.current?.manageClass
@@ -16,10 +23,11 @@ export default function ManageClass({ page, setPage, pageRef }) {
   const [assigning, setAssigning] = useState(false)
   const [selectedExamId, setSelectedExamId] = useState('')
   const [teacherExams, setTeacherExams] = useState([])
+  const [future, setFuture] = useState(true)
+  const [message, setMessage] = useState(null) // { error, text }
 
   const fetchData = useCallback(async () => {
-    if (!classId) return
-    setLoading(true)
+    if (!classId) { setLoading(false); return }
     try {
       const [clsData, membersData, examsData] = await Promise.all([
         classService.getClassDetail(classId),
@@ -47,7 +55,7 @@ export default function ManageClass({ page, setPage, pageRef }) {
   }, [tab])
 
   const handleRemove = async (studentId, studentName) => {
-    if (!window.confirm(`Remove ${studentName} from ${cls?.name}?\n\nThis will remove the student's membership from this class.`)) return
+    if (!window.confirm(`Remove ${studentName} from ${cls?.name}?\n\nThey will stop getting this class's new exams. Exams they already have stay with them.`)) return
     setRemoving(studentId)
     try {
       await classService.removeStudent(classId, studentId)
@@ -75,18 +83,27 @@ export default function ManageClass({ page, setPage, pageRef }) {
   const handleAssignExam = async () => {
     if (!selectedExamId) return
     setAssigning(true)
+    setMessage(null)
     try {
-      await classService.assignExamToClass(classId, parseInt(selectedExamId))
+      const { assigned_count: n } = await classService.assignExamToClass(classId, parseInt(selectedExamId), future)
       setSelectedExamId('')
       await fetchData()
+      setMessage({ text: n ? `Given to ${n} student${n === 1 ? '' : 's'}. They have been notified.`
+        : members.length ? 'Saved. Everyone in this class already had this exam.'
+          : future ? 'Saved. Students will get this exam when they join.' : 'Saved, but no one is in this class yet.' })
     } catch (e) {
-      alert('Failed to assign exam: ' + e.message)
+      setMessage({ error: true, text: e.message || 'The exam could not be assigned.' })
     } finally {
       setAssigning(false)
     }
   }
 
-  const copyCode = () => { if (cls) navigator.clipboard.writeText(cls.code) }
+  // An exam the class already has keeps its own choice until it is changed.
+  const chooseExam = (id) => {
+    setSelectedExamId(id)
+    setMessage(null)
+    setFuture(exams.find(x => String(x.exam_id) === id)?.assign_to_future_members ?? true)
+  }
 
   const filteredMembers = members.filter(m =>
     !search || m.student_name.toLowerCase().includes(search.toLowerCase()) || m.student_email.toLowerCase().includes(search.toLowerCase())
@@ -102,12 +119,6 @@ export default function ManageClass({ page, setPage, pageRef }) {
     </TeacherShell>
   }
 
-  const TabButton = ({ id, label, icon }) => (
-    <button onClick={() => setTab(id)} className={`flex items-center gap-xs px-md py-sm rounded-lg text-sm font-bold transition-colors ${tab === id ? 'bg-secondary-container text-secondary' : 'text-on-surface-variant hover:bg-surface-container-high'}`}>
-      <Icon className="text-sm">{icon}</Icon>{label}
-    </button>
-  )
-
   return (
     <TeacherShell page={page} setPage={setPage} title={cls.name}>
       {/* Header */}
@@ -121,22 +132,24 @@ export default function ManageClass({ page, setPage, pageRef }) {
             <p className="text-xs text-on-surface-variant font-bold uppercase tracking-wider mb-xs">Class Code</p>
             <p className="text-xl font-extrabold text-primary tracking-wider mb-xs">{cls.code}</p>
             <div className="flex gap-sm">
-              <button onClick={copyCode} className="px-md py-xs border border-outline-variant rounded-lg text-xs font-bold text-on-surface-variant hover:bg-surface-container-high flex items-center gap-xs"><Icon className="text-xs">content_copy</Icon> Copy</button>
+              <CopyCode code={cls.code} label="Copy" className="px-md py-xs border border-outline-variant rounded-lg text-xs font-bold text-on-surface-variant hover:bg-surface-container-high" />
               <button onClick={handleRegenerate} disabled={regenerating} className="px-md py-xs border border-outline-variant rounded-lg text-xs font-bold text-on-surface-variant hover:bg-surface-container-high disabled:opacity-50"><Icon className="text-xs">refresh</Icon> {regenerating ? '...' : 'Regenerate'}</button>
             </div>
           </div>
         </div>
         <div className="flex gap-lg mt-md text-sm">
-          <span className="flex items-center gap-xs text-on-surface-variant"><Icon className="text-sm">people</Icon> {cls.student_count} Students</span>
-          <span className="flex items-center gap-xs text-on-surface-variant"><Icon className="text-sm">assignment</Icon> {cls.exam_count} Exams</span>
+          <span className="flex items-center gap-xs text-on-surface-variant"><Icon className="text-sm">people</Icon> {cls.student_count} {cls.student_count === 1 ? 'student' : 'students'}</span>
+          <span className="flex items-center gap-xs text-on-surface-variant"><Icon className="text-sm">assignment</Icon> {cls.exam_count} {cls.exam_count === 1 ? 'exam' : 'exams'}</span>
         </div>
       </div>
 
       {/* Tabs */}
       <div className="flex gap-sm mb-lg flex-wrap">
-        <TabButton id="overview" label="Overview" icon="dashboard" />
-        <TabButton id="students" label="Students" icon="people" />
-        <TabButton id="exams" label="Exams" icon="assignment" />
+        {TABS.map(([id, label, icon]) => (
+          <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={`flex items-center gap-xs px-md py-sm rounded-lg text-sm font-bold transition-colors ${tab === id ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:bg-surface-container-high'}`}>
+            <Icon className="text-sm">{icon}</Icon>{label}
+          </button>
+        ))}
       </div>
 
       {/* Overview Tab */}
@@ -155,7 +168,7 @@ export default function ManageClass({ page, setPage, pageRef }) {
           <div className="card p-md text-center">
             <div className="bg-surface-container-low rounded-xl p-md inline-flex items-center gap-md mb-sm">
               <p className="text-lg font-extrabold text-primary tracking-wider">{cls.code}</p>
-              <button onClick={copyCode} className="text-secondary hover:text-secondary/80"><Icon className="text-sm">content_copy</Icon></button>
+              <CopyCode code={cls.code} label="Copy" className="text-secondary text-xs font-bold hover:underline" />
             </div>
             <p className="text-sm text-on-surface-variant">Class Code</p>
           </div>
@@ -169,7 +182,7 @@ export default function ManageClass({ page, setPage, pageRef }) {
             <h3 className="text-lg font-bold text-primary">Students ({filteredMembers.length})</h3>
             <div className="relative w-72">
               <Icon className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-outline">search</Icon>
-              <input type="text" placeholder="Search students..." value={search} onChange={e => setSearch(e.target.value)} className="input pl-xl h-9 text-sm" />
+              <input type="text" aria-label="Search students" placeholder="Search students..." value={search} onChange={e => setSearch(e.target.value)} className="input pl-xl h-9 text-sm" />
             </div>
           </div>
           {filteredMembers.length === 0 ? (
@@ -214,8 +227,8 @@ export default function ManageClass({ page, setPage, pageRef }) {
             <h3 className="text-lg font-bold text-primary mb-md">Assign Exam to Class</h3>
             <div className="flex gap-sm items-end">
               <div className="flex-1">
-                <label className="block text-xs font-bold text-on-surface-variant mb-xs">Select Exam</label>
-                <select className="input" value={selectedExamId} onChange={e => setSelectedExamId(e.target.value)}>
+                <label htmlFor="class-exam" className="block text-xs font-bold text-on-surface-variant mb-xs">Select Exam</label>
+                <select id="class-exam" className="input" value={selectedExamId} onChange={e => chooseExam(e.target.value)}>
                   <option value="">Choose an exam...</option>
                   {teacherExams.filter(e => e.status !== 'draft' && e.status !== 'completed' && e.status !== 'cancelled').map(e => (
                     <option key={e.id} value={e.id}>{e.title} ({e.status})</option>
@@ -226,6 +239,13 @@ export default function ManageClass({ page, setPage, pageRef }) {
                 {assigning ? 'Assigning...' : 'Assign to Class'}
               </button>
             </div>
+            <label className="flex items-center gap-sm mt-md text-sm text-on-surface">
+              <input type="checkbox" checked={future} onChange={e => setFuture(e.target.checked)} className="w-4 h-4" />
+              Also give it to students who join this class later
+            </label>
+            {message && (
+              <p role={message.error ? 'alert' : 'status'} className={`mt-sm text-sm font-bold ${message.error ? 'text-error' : 'text-on-tertiary-fixed-variant'}`}>{message.text}</p>
+            )}
           </div>
 
           <div className="card p-md">
@@ -238,12 +258,15 @@ export default function ManageClass({ page, setPage, pageRef }) {
                   <div key={ex.exam_id} className="border border-outline-variant rounded-lg p-md flex items-center justify-between flex-wrap gap-sm">
                     <div>
                       <p className="font-bold text-primary text-sm">{ex.exam_title}</p>
-                      <p className="text-xs text-on-surface-variant">{ex.subject} • {ex.status}</p>
+                      <p className="text-xs text-on-surface-variant">{ex.subject} • {ex.status}{ex.assign_to_future_members ? ' • later joiners get it too' : ''}</p>
+                      {ex.total_students < ex.class_size && (
+                        <p className="text-xs font-bold text-warning mt-xs">{ex.class_size - ex.total_students} of {ex.class_size} students do not have this exam{['scheduled', 'active'].includes(ex.status) ? '. Assign it again to give it to them.' : '.'}</p>
+                      )}
                     </div>
                     <div className="flex gap-md text-xs text-on-surface-variant">
-                      <span className="font-bold text-success">✓ {ex.completed}</span>
-                      <span className="font-bold text-secondary">⟳ {ex.in_progress}</span>
-                      <span className="font-bold text-on-surface-variant">○ {ex.not_started}</span>
+                      <span>{ex.completed} submitted</span>
+                      <span>{ex.in_progress} in progress</span>
+                      <span>{ex.not_started} not started</span>
                     </div>
                   </div>
                 ))}

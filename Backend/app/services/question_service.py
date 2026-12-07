@@ -3,6 +3,7 @@ import io
 import json
 import re
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
 from openai import OpenAI
@@ -10,6 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.database import week_label
 from app.models.exam import ExamQuestion
 from app.models.question import Question
 from app.models.question_version import QuestionVersion
@@ -22,6 +24,8 @@ from app.services.prompts import (
 )
 from app.models.user import User
 from app.schemas.question import QuestionCreate, QuestionUpdate
+
+FONTS = Path(__file__).resolve().parent.parent / "fonts"
 
 
 class QuestionService:
@@ -49,7 +53,7 @@ class QuestionService:
                 | Question.subject.ilike(f"%{search}%")
                 | Question.topic.ilike(f"%{search}%")
             )
-        return q.order_by(Question.created_at.desc())
+        return q.order_by(Question.created_at.desc(), Question.id)
 
     @staticmethod
     def create(db: Session, data: QuestionCreate, teacher: User) -> Question:
@@ -304,39 +308,47 @@ class QuestionService:
         questions = QuestionService.get_all_unpaginated(db, user, subject, topic, difficulty, question_type, search)
         from fpdf import FPDF
         pdf = FPDF()
+        # PDF's built-in fonts only know Western European letters.
+        for style, name in (("", "DejaVuSans"), ("B", "DejaVuSans-Bold"), ("I", "DejaVuSans-Oblique")):
+            pdf.add_font("DejaVu", style, FONTS / f"{name}.ttf")
+        for style, name in (("", "Regular"), ("B", "Bold")):
+            pdf.add_font("Devanagari", style, FONTS / f"NotoSansDevanagari-{name}.ttf")
+        pdf.set_fallback_fonts(["Devanagari"], exact_match=False)
+        pdf.set_text_shaping(True)  # joins Hindi letters correctly
+
+        def block(height: int, value: str) -> None:
+            pdf.multi_cell(0, height, value, align="L", new_x="LMARGIN", new_y="NEXT")
+
         pdf.add_page()
-        pdf.set_font("Helvetica", "B", 16)
+        pdf.set_font("DejaVu", "B", 16)
         pdf.cell(0, 12, "Question Bank Export", align="C")
         pdf.ln(18)
-        pdf.set_font("Helvetica", "", 8)
+        pdf.set_font("DejaVu", "", 8)
         pdf.cell(0, 5, f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | Total questions: {len(questions)}", align="C")
         pdf.ln(10)
         for i, q in enumerate(questions, 1):
-            pdf.set_font("Helvetica", "B", 11)
-            pdf.multi_cell(0, 6, f"Q{i}. {q.question_text}")
+            pdf.set_font("DejaVu", "B", 11)
+            block(6, f"Q{i}. {q.question_text}")
             pdf.ln(1)
-            pdf.set_font("Helvetica", "", 9)
+            pdf.set_font("DejaVu", "", 9)
             meta = f"Subject: {q.subject} | Topic: {q.topic} | Difficulty: {q.difficulty} | Type: {q.question_type}"
             pdf.set_text_color(100, 100, 100)
-            pdf.cell(0, 5, meta)
+            block(5, meta)
             pdf.set_text_color(0, 0, 0)
-            pdf.ln(5)
             if q.question_type == "mcq" and q.options:
                 try:
                     opts = json.loads(q.options)
                     if isinstance(opts, list):
                         for li, opt in enumerate(opts):
-                            pdf.cell(0, 5, f"   {chr(65+li)}. {opt}")
-                            pdf.ln(5)
+                            block(5, f"   {chr(65+li)}. {opt}")
                 except (json.JSONDecodeError, TypeError):
                     pass
-            pdf.set_font("Helvetica", "B", 9)
-            pdf.cell(0, 5, f"Answer: {q.correct_answer}")
-            pdf.ln(5)
+            pdf.set_font("DejaVu", "B", 9)
+            block(5, f"Answer: {q.correct_answer}")
             if q.explanation:
-                pdf.set_font("Helvetica", "I", 9)
-                pdf.multi_cell(0, 5, f"Explanation: {q.explanation}")
-            pdf.set_font("Helvetica", "", 9)
+                pdf.set_font("DejaVu", "I", 9)
+                block(5, f"Explanation: {q.explanation}")
+            pdf.set_font("DejaVu", "", 9)
             pdf.set_draw_color(200, 200, 200)
             pdf.line(10, pdf.get_y() + 2, 200, pdf.get_y() + 2)
             pdf.ln(6)
@@ -517,15 +529,64 @@ class QuestionService:
 
     @staticmethod
     def _get_ai_client():
+        timeout = settings.AI_TIMEOUT_SECONDS
         if settings.GROQ_API_KEY:
-            return OpenAI(base_url="https://api.groq.com/openai/v1", api_key=settings.GROQ_API_KEY)
+            return OpenAI(base_url="https://api.groq.com/openai/v1", api_key=settings.GROQ_API_KEY, timeout=timeout, max_retries=1)
         if settings.OPENAI_API_KEY:
-            return OpenAI(api_key=settings.OPENAI_API_KEY)
+            return OpenAI(api_key=settings.OPENAI_API_KEY, timeout=timeout, max_retries=1)
         raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="AI generation is not configured. Set GROQ_API_KEY or OPENAI_API_KEY in the server environment.")
 
     @staticmethod
     def _get_ai_model():
         return settings.GROQ_MODEL if settings.GROQ_API_KEY else settings.OPENAI_MODEL
+
+    @staticmethod
+    def _parse_ai_json(raw: str | None):
+        """Parse model output, tolerating a markdown code fence around it."""
+        text = (raw or "").strip()
+        if text.startswith("```"):
+            text = text.partition("\n")[2]
+            if text.rstrip().endswith("```"):
+                text = text.rstrip()[:-3]
+        return json.loads(text)
+
+    @staticmethod
+    def _ai_json_call(client, kwargs: dict, list_key: str, failure_detail: str, validate=None) -> list:
+        """Call the model and return the list under `list_key`.
+
+        Retries once when the reply is not valid JSON, is empty, or fails
+        `validate`, telling the model what went wrong. Raises 502 after that.
+        """
+        messages = list(kwargs["messages"])
+        last_problem = "AI returned invalid JSON"
+        for attempt in range(2):
+            try:
+                response = client.chat.completions.create(**{**kwargs, "messages": messages})
+            except Exception:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=failure_detail)
+            raw = response.choices[0].message.content
+            try:
+                parsed = QuestionService._parse_ai_json(raw)
+                items = parsed if isinstance(parsed, list) else parsed.get(list_key, [])
+                if not isinstance(items, list):
+                    raise ValueError
+            except (ValueError, AttributeError):
+                last_problem = "AI returned invalid JSON"
+                items = None
+            if items is not None:
+                if not items:
+                    last_problem = "AI returned no " + list_key
+                else:
+                    errors = validate(items) if validate else []
+                    if not errors:
+                        return items
+                    last_problem = "AI output validation failed: " + "; ".join(errors)
+            if attempt == 0:
+                messages = messages + [
+                    {"role": "assistant", "content": (raw or "")[:4000]},
+                    {"role": "user", "content": f"That reply was not usable ({last_problem}). Reply again with only the corrected JSON object, with a \"{list_key}\" array."},
+                ]
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=last_problem)
 
     @staticmethod
     def generate_with_ai(data, db: Session = None) -> list[dict]:
@@ -560,24 +621,9 @@ class QuestionService:
         use_openai = bool(settings.OPENAI_API_KEY) and not settings.GROQ_API_KEY
         if use_openai:
             kwargs["response_format"] = {"type": "json_object"}
-        try:
-            response = client.chat.completions.create(**kwargs)
-        except Exception:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI generation failed. Please try again later.")
-        raw = response.choices[0].message.content
-        try:
-            parsed = json.loads(raw)
-            questions = parsed if isinstance(parsed, list) else parsed.get("questions", [])
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned invalid JSON")
-        if not questions:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned no questions")
-        validation_errors = validate_ai_output(questions)
-        if validation_errors:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="AI output validation failed: " + "; ".join(validation_errors),
-            )
+        questions = QuestionService._ai_json_call(
+            client, kwargs, "questions", "AI generation failed. Please try again later.", validate=validate_ai_output,
+        )
         for q in questions:
             q.setdefault("marks", data.marks)
             q.setdefault("explanation", None)
@@ -613,16 +659,9 @@ Valid JSON only, no markdown, no code fences."""
         use_openai = bool(settings.OPENAI_API_KEY) and not settings.GROQ_API_KEY
         if use_openai:
             kwargs["response_format"] = {"type": "json_object"}
-        try:
-            response = client.chat.completions.create(**kwargs)
-        except Exception as e:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI suggestion failed. Please try again later.")
-        raw = response.choices[0].message.content
-        try:
-            parsed = json.loads(raw)
-            suggestions = parsed if isinstance(parsed, list) else parsed.get("suggestions", [])
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned invalid JSON")
+        suggestions = QuestionService._ai_json_call(
+            client, kwargs, "suggestions", "AI suggestion failed. Please try again later.",
+        )
         return {"suggestions": suggestions[:5]}
 
     @staticmethod
@@ -694,11 +733,11 @@ Valid JSON only, no markdown, no code fences."""
         eight_weeks_ago = datetime.now(timezone.utc) - timedelta(days=56)
         ai_trend_base = base.filter(Question.is_ai_generated == True, Question.created_at >= eight_weeks_ago)
         trend_rows = ai_trend_base.with_entities(
-            func.strftime("%Y-%W", Question.created_at).label("week"),
+            week_label(Question.created_at).label("week"),
             func.count(Question.id),
         ).group_by("week").order_by("week").all()
         ai_generation_trend = [{"week": r[0], "count": r[1]} for r in trend_rows]
-        recent_ai = base.filter(Question.is_ai_generated == True).order_by(Question.created_at.desc()).limit(5).all()
+        recent_ai = base.filter(Question.is_ai_generated == True).order_by(Question.created_at.desc(), Question.id).limit(5).all()
         recent_ai_activity = [{"id": q.id, "question_text": q.question_text[:100], "blooms_level": q.blooms_level, "created_at": q.created_at.isoformat() if q.created_at else None} for q in recent_ai]
         return {
             "total_questions": total,
@@ -776,19 +815,9 @@ Valid JSON only, no markdown, no code fences."""
         if use_openai:
             kwargs["response_format"] = {"type": "json_object"}
 
-        try:
-            response = client.chat.completions.create(**kwargs)
-        except Exception:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI generation failed. Please try again later.")
-
-        raw = response.choices[0].message.content
-        try:
-            parsed = json.loads(raw)
-            questions = parsed if isinstance(parsed, list) else parsed.get("questions", [])
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned invalid JSON")
-        if not questions:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned no questions")
+        questions = QuestionService._ai_json_call(
+            client, kwargs, "questions", "AI generation failed. Please try again later.",
+        )
         for q in questions:
             q.setdefault("marks", question.marks)
             q.setdefault("explanation", None)
@@ -833,19 +862,9 @@ Valid JSON only, no markdown, no code fences."""
         if use_openai:
             kwargs["response_format"] = {"type": "json_object"}
 
-        try:
-            response = client.chat.completions.create(**kwargs)
-        except Exception:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI generation failed. Please try again later.")
-
-        raw = response.choices[0].message.content
-        try:
-            parsed = json.loads(raw)
-            questions = parsed if isinstance(parsed, list) else parsed.get("questions", [])
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned invalid JSON")
-        if not questions:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned no questions")
+        questions = QuestionService._ai_json_call(
+            client, kwargs, "questions", "AI generation failed. Please try again later.",
+        )
         for q in questions:
             q.setdefault("marks", data.get("marks", 1))
             q.setdefault("explanation", None)
@@ -853,24 +872,63 @@ Valid JSON only, no markdown, no code fences."""
             q.setdefault("blooms_level", data.get("blooms_level"))
         return questions[:count]
 
+    DUPLICATE_SIMILARITY = 0.85
+
+    @staticmethod
+    def _normalize_for_similarity(text: str | None) -> tuple[str, frozenset]:
+        cleaned = re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())
+        words = cleaned.split()
+        return " ".join(words), frozenset(words)
+
+    @staticmethod
+    def _find_similar(text: str, bank: list):
+        """Return (id, text) of the most similar existing question at or above
+        DUPLICATE_SIMILARITY, or None. Word overlap filters candidates cheaply;
+        a character-level ratio decides."""
+        from difflib import SequenceMatcher
+        norm, words = QuestionService._normalize_for_similarity(text)
+        if not norm:
+            return None
+        best, best_score = None, 0.0
+        for qid, qtext, (other_norm, other_words) in bank:
+            if not other_norm:
+                continue
+            union = len(words | other_words)
+            overlap = len(words & other_words) / union if union else 0.0
+            if overlap < 0.6:
+                continue
+            # "What is 2+2?" and "What is 2+3?" are different questions.
+            if {w for w in words if w.isdigit()} != {w for w in other_words if w.isdigit()}:
+                continue
+            score = max(overlap, SequenceMatcher(None, norm, other_norm).ratio())
+            if score > best_score:
+                best, best_score = (qid, qtext), score
+        if best and best_score >= QuestionService.DUPLICATE_SIMILARITY:
+            return best
+        return None
+
     @staticmethod
     def check_duplicates(db: Session, user: User, question_texts: list[str]) -> dict:
-        from sqlalchemy import func
+        # Near-duplicate check: catches rewordings, changed punctuation and
+        # reordered words, not only an identical first 200 characters. Runs
+        # locally, so it costs nothing and works without an AI provider.
+        bank = [
+            (qid, qtext, QuestionService._normalize_for_similarity(qtext))
+            for qid, qtext in db.query(Question.id, Question.question_text).filter(
+                Question.teacher_id == user.id,
+                Question.is_deleted == False,
+            ).all()
+        ]
         results = []
         total_duplicates = 0
         for text in question_texts:
-            normalized = text.strip().lower()[:200]
-            existing = db.query(Question).filter(
-                Question.teacher_id == user.id,
-                Question.is_deleted == False,
-                func.lower(func.substr(Question.question_text, 1, 200)) == normalized,
-            ).first()
+            existing = QuestionService._find_similar(text, bank)
             if existing:
                 results.append({
                     "text": text,
                     "is_duplicate": True,
-                    "existing_question_id": existing.id,
-                    "existing_question_text": existing.question_text,
+                    "existing_question_id": existing[0],
+                    "existing_question_text": existing[1],
                 })
                 total_duplicates += 1
             else:

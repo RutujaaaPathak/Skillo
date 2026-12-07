@@ -9,6 +9,7 @@ export default function AssignStudents({ page, setPage, pageRef }) {
   const [exams, setExams] = useState([])
   const [selectedExamId, setSelectedExamId] = useState(() => pageRef?.current?.assignStudents ?? null)
   const [students, setStudents] = useState([])
+  const [studentsError, setStudentsError] = useState(null)
   const [assigned, setAssigned] = useState(new Set())
   const [selected, setSelected] = useState(new Set())
   const [loading, setLoading] = useState(true)
@@ -24,14 +25,18 @@ export default function AssignStudents({ page, setPage, pageRef }) {
 
   const fetchStudents = useCallback(async () => {
     try {
+      setStudentsError(null)
       const data = await studentService.list()
-      console.log('Fetched students:', data?.length ?? 'no data', data)
       if (data && !Array.isArray(data)) {
         const extracted = data.students || data.data || data.users || Object.values(data).find(v => Array.isArray(v))
         if (extracted) { setStudents(extracted); return }
       }
       setStudents(Array.isArray(data) ? data : [])
-    } catch (err) { console.error('Failed to fetch students:', err); setStudents([]) }
+    } catch (err) {
+      console.error('Failed to fetch students:', err)
+      setStudents([])
+      setStudentsError(err?.message || 'Could not load students.')
+    }
   }, [])
 
   const fetchAssigned = useCallback(async (examId) => {
@@ -145,7 +150,7 @@ export default function AssignStudents({ page, setPage, pageRef }) {
             <>
               <div className="flex items-center justify-between mb-md">
                 <h2 className="text-xl font-bold text-primary">
-                  {selectedExam.title}
+                  {selectedExam?.title || `Exam #${selectedExamId}`}
                 </h2>
                 <button
                   onClick={handleAssign}
@@ -239,7 +244,7 @@ export default function AssignStudents({ page, setPage, pageRef }) {
                       )
                     })}
                     {filtered.length === 0 && (
-                      <tr><td colSpan={6} className="text-center p-lg text-on-surface-variant">No students match filters.</td></tr>
+                      <tr><td colSpan={6} className="text-center p-lg text-on-surface-variant">{studentsError || 'No students match filters.'}</td></tr>
                     )}
                   </tbody>
                 </table>

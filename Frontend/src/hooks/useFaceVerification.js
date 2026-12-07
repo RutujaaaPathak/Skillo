@@ -1,7 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 
 const STABILITY_FRAMES = 5;
-const CONSECUTIVE_CENTERED_REQUIRED = 90;
+// Time, not a number of frames: a slow laptop only manages one or two a second.
+const CENTERED_MS = 1500;
 const CENTER_MARGIN = 0.2;
 const MIN_FACE_AREA = 0.02;
 const MAX_FACE_AREA = 0.4;
@@ -15,7 +16,8 @@ function getFaceDetectorAPI() {
   return null;
 }
 
-export function useFaceVerification() {
+// enabled=false: the exam does not use the camera, so it is never opened.
+export function useFaceVerification(enabled = true) {
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState(null);
   const [faces, setFaces] = useState([]);
@@ -33,16 +35,27 @@ export function useFaceVerification() {
   const detectorRef = useRef(null);
   const animRef = useRef(null);
   const positionsRef = useRef([]);
-  const centeredRef = useRef(0);
+  const centeredRef = useRef(0); // when the face was first centered, 0 if it is not
   const stableTimerRef = useRef(null);
   const verifiedRef = useRef(false);
   const statusRef = useRef('idle');
   const [setupKey, setSetupKey] = useState(0);
 
   useEffect(() => { verifiedRef.current = verified; }, [verified]);
+
+  // The 3-second countdown runs at most once at a time and stops as soon as
+  // the face is lost or moves. It used to start a new countdown on every
+  // frame and finish even after the student had moved away.
+  const cancelCountdown = useCallback(() => {
+    if (stableTimerRef.current) {
+      clearInterval(stableTimerRef.current);
+      stableTimerRef.current = null;
+    }
+    setCountdown(null);
+  }, []);
   useEffect(() => { statusRef.current = status; }, [status]);
 
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async (isStale = () => false) => {
     setStatus('running');
     setError(null);
     try {
@@ -54,6 +67,11 @@ export function useFaceVerification() {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
       });
+      // The page was closed while the browser was still opening the camera.
+      if (isStale()) {
+        stream.getTracks().forEach(t => t.stop());
+        return false;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -62,6 +80,7 @@ export function useFaceVerification() {
       setCameraReady(true);
       return true;
     } catch (err) {
+      if (isStale()) return false;
       if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
         setError('Camera Permission Denied');
       } else if (err.name === 'NotFoundError') {
@@ -136,6 +155,7 @@ export function useFaceVerification() {
 
       if (count === 0) {
         centeredRef.current = 0;
+        if (!verifiedRef.current) cancelCountdown();
         setIsCentered(false);
         setIsStable(false);
         if (verifiedRef.current) {
@@ -149,6 +169,7 @@ export function useFaceVerification() {
 
       if (count > 1) {
         centeredRef.current = 0;
+        cancelCountdown();
         setIsCentered(false);
         setIsStable(false);
         setStatus('failed');
@@ -196,13 +217,13 @@ export function useFaceVerification() {
       setIsStable(stable);
 
       if (centered && stable && !distError && !verifiedRef.current) {
-        centeredRef.current += 1;
+        centeredRef.current ||= performance.now();
       } else if (!verifiedRef.current) {
         centeredRef.current = 0;
-        setCountdown(null);
+        cancelCountdown();
       }
 
-      if (centeredRef.current >= CONSECUTIVE_CENTERED_REQUIRED && !verifiedRef.current) {
+      if (centeredRef.current && performance.now() - centeredRef.current >= CENTERED_MS && !verifiedRef.current && !stableTimerRef.current) {
         let count = 3;
         setCountdown(count);
         const interval = setInterval(() => {
@@ -210,6 +231,7 @@ export function useFaceVerification() {
           setCountdown(count);
           if (count <= 0) {
             clearInterval(interval);
+            stableTimerRef.current = null;
             setVerified(true);
             verifiedRef.current = true;
             setStatus('passed');
@@ -239,14 +261,15 @@ export function useFaceVerification() {
         setError('Face moved out of center. Verification invalidated.');
       }
     };
-  }, [estimateFace]);
+  }, [estimateFace, cancelCountdown]);
 
   useEffect(() => {
+    if (!enabled) return;
     let mounted = true;
     let cleanup = false;
 
     (async () => {
-      const camOk = await startCamera();
+      const camOk = await startCamera(() => !mounted);
       if (!mounted || !camOk) return;
       const modelOk = await initModel(false);
       if (!mounted) return;
@@ -266,14 +289,17 @@ export function useFaceVerification() {
       cleanup = true;
       mounted = false;
       if (animRef.current) cancelAnimationFrame(animRef.current);
-      if (stableTimerRef.current) clearInterval(stableTimerRef.current);
+      if (stableTimerRef.current) {
+        clearInterval(stableTimerRef.current);
+        stableTimerRef.current = null;
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(t => t.stop());
         streamRef.current = null;
         setCameraReady(false);
       }
     };
-  }, [setupKey, startCamera, initModel]);
+  }, [setupKey, startCamera, initModel, enabled]);
 
   const reset = useCallback(() => {
     setSetupKey(k => k + 1);
@@ -282,11 +308,11 @@ export function useFaceVerification() {
     setError(null);
     setVerified(false);
     verifiedRef.current = false;
-    setCountdown(null);
+    cancelCountdown();
     setIsCentered(false);
     setIsStable(false);
     centeredRef.current = 0;
-  }, []);
+  }, [cancelCountdown]);
 
   const retryModel = useCallback(async () => {
     setStatus('running');

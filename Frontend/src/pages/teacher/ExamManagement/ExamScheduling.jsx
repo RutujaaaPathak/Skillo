@@ -3,6 +3,8 @@ import TeacherShell, { Icon, StatCard } from '../../../components/TeacherShell.j
 import { examService } from '../../../services/examService.js'
 
 const CANCELLABLE = new Set(['draft', 'scheduled', 'active'])
+// The edit page itself says what can still change once students have started.
+const EDITABLE = CANCELLABLE
 const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
 const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -168,6 +170,12 @@ export default function ExamScheduling({ page, setPage }) {
           <>
             <div className="border-t border-outline-variant/40 my-1.5" />
             <div className="flex flex-wrap gap-1.5 justify-end">
+              {EDITABLE.has(e.status) && (
+                <button onClick={() => setPage('editExam', e.id)} aria-label={`Edit ${e.title}`}
+                  className="inline-flex items-center gap-0.5 px-2 py-1 text-xs font-bold text-primary border border-primary/30 rounded-md hover:bg-primary/10 hover:border-primary/50 active:bg-primary/20 transition-colors">
+                  <Icon className="text-[11px]">edit</Icon>Edit
+                </button>
+              )}
               {e.status === 'scheduled' && (
                 <button onClick={() => { setRescheduleTarget(e); setRescheduleStart(toLocalDT(e.start_time)); setRescheduleEnd(toLocalDT(e.end_time)); setRescheduleReason('') }}
                   className="inline-flex items-center gap-0.5 px-2 py-1 text-xs font-bold text-secondary border border-secondary/30 rounded-md hover:bg-secondary/10 hover:border-secondary/50 active:bg-secondary/20 transition-colors">
@@ -335,15 +343,19 @@ export default function ExamScheduling({ page, setPage }) {
           <h2 className="text-xl font-bold text-primary mb-md">Upcoming Exams</h2>
           {loading ? (
             <p className="text-on-surface-variant text-sm">Loading...</p>
-          ) : exams.filter(e => e.status !== 'draft').length === 0 ? (
+          ) : exams.length === 0 ? (
             <p className="text-on-surface-variant text-sm">No exams scheduled.</p>
           ) : (
             <div className="space-y-sm max-h-[600px] overflow-y-auto">
-              {exams.filter(e => e.status !== 'draft').map(e => {
+              {/* Drafts are listed too, so they can be opened again to finish. */}
+              {exams.map(e => {
                 const conflicts = getConflicts(e)
                 return (
                   <div key={e.id} className={`p-sm border rounded-lg ${conflicts.length ? 'border-error/50 bg-error-container/10' : 'border-outline-variant'}`}>
-                    <p className="font-bold text-sm text-primary">{e.title}</p>
+                    <div className="flex items-start justify-between gap-sm">
+                      <p className="font-bold text-sm text-primary">{e.title}</p>
+                      {e.status === 'draft' && <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">Draft</span>}
+                    </div>
                     <p className="text-xs text-on-surface-variant">{e.subject}</p>
                     <p className="text-xs text-on-surface-variant">{new Date(e.start_time).toLocaleString()}</p>
                     {conflicts.length > 0 && (
@@ -353,10 +365,18 @@ export default function ExamScheduling({ page, setPage }) {
                     )}
                     <div className="border-t border-outline-variant/40 my-1.5" />
                     <div className="flex flex-wrap gap-1.5 justify-end">
-                      <button onClick={() => setPage('classes')}
-                        className="inline-flex items-center gap-0.5 px-2 py-1 text-xs font-bold text-secondary border border-secondary/30 rounded-md hover:bg-secondary/10 hover:border-secondary/50 active:bg-secondary/20 transition-colors">
-                        <Icon className="text-[11px]">group</Icon>Classes
-                      </button>
+                      {EDITABLE.has(e.status) && (
+                        <button onClick={() => setPage('editExam', e.id)} aria-label={`Edit ${e.title}`}
+                          className="inline-flex items-center gap-0.5 px-2 py-1 text-xs font-bold text-primary border border-primary/30 rounded-md hover:bg-primary/10 hover:border-primary/50 active:bg-primary/20 transition-colors">
+                          <Icon className="text-[11px]">edit</Icon>Edit
+                        </button>
+                      )}
+                      {e.status !== 'draft' && (
+                        <button onClick={() => setPage('assignStudents', e.id)}
+                          className="inline-flex items-center gap-0.5 px-2 py-1 text-xs font-bold text-secondary border border-secondary/30 rounded-md hover:bg-secondary/10 hover:border-secondary/50 active:bg-secondary/20 transition-colors">
+                          <Icon className="text-[11px]">group_add</Icon>Assign Students
+                        </button>
+                      )}
                     </div>
                   </div>
                 )

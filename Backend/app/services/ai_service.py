@@ -1,4 +1,7 @@
+import hashlib
 import json
+import threading
+import time
 from statistics import stdev
 
 from sqlalchemy.orm import Session
@@ -216,13 +219,40 @@ def _build_insights(results: list[dict], core: dict | None = None, topic_mastery
     }
 
 
+# The study tip only changes when the student's recent results change, so it
+# is cached per result set instead of calling the AI on every page load.
+_TIP_CACHE: dict[str, tuple[float, str | None]] = {}
+_TIP_TTL_SECONDS = 6 * 3600
+_TIP_CACHE_MAX = 5000
+_tip_lock = threading.Lock()
+
+
 def _get_ai_analysis(results: list[dict]) -> str | None:
     if not settings.OPENAI_API_KEY:
         return None
+    recent = [{"subject": r.get("exam_subject"), "score": r.get("score_percentage")} for r in results[-5:]]
+    key = hashlib.sha256(json.dumps(recent, sort_keys=True).encode()).hexdigest()
+    now = time.monotonic()
+    with _tip_lock:
+        hit = _TIP_CACHE.get(key)
+        if hit and now - hit[0] < _TIP_TTL_SECONDS:
+            return hit[1]
+    tip = _fetch_ai_tip(recent)
+    if tip is None:
+        return None  # do not cache a failure; try again next time
+    with _tip_lock:
+        if len(_TIP_CACHE) >= _TIP_CACHE_MAX:
+            _TIP_CACHE.clear()
+        _TIP_CACHE[key] = (now, tip)
+    return tip
+
+
+def _fetch_ai_tip(recent: list[dict]) -> str | None:
     try:
         from openai import OpenAI
 
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
+        # Short timeout: this runs while the student's insights page loads.
+        client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=10.0, max_retries=0)
         response = client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -233,12 +263,7 @@ def _get_ai_analysis(results: list[dict]) -> str | None:
                         "provide ONE concise, actionable study tip (max 20 words) to help them improve."
                     ),
                 },
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        [{"subject": r.get("exam_subject"), "score": r.get("score_percentage")} for r in results[-5:]]
-                    ),
-                },
+                {"role": "user", "content": json.dumps(recent)},
             ],
             max_tokens=100,
         )

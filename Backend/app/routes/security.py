@@ -1,13 +1,14 @@
-import hashlib
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, require_student
 from app.database import get_db
 from app.models.device import Device
+from app.models.exam import Exam, ExamAssignment
+from app.models.pre_exam_check import PreExamCheck
 from app.models.user import User
 from app.schemas.security import (
     FingerprintVerifyRequest,
@@ -74,23 +75,91 @@ def verify_fingerprint(
     )
 
 
+ALL_CHECKS = (
+    "face_verification", "object_detection", "speech_verification",
+    "hardware_check", "noise_check", "screen_integrity",
+)
+
+
+def required_checks(exam: Exam) -> set[str]:
+    """Checks this exam needs, from the teacher's settings. Asking every
+    student for camera, voice and fullscreen locked out anyone without that
+    hardware even when the exam did not use it."""
+    required = {"hardware_check"}
+    if exam.camera_required:
+        required |= {"face_verification", "object_detection"}
+    if exam.voice_verification_enabled:
+        required.add("speech_verification")
+    if exam.microphone_required:
+        required.add("noise_check")
+    if exam.fullscreen_required:
+        required.add("screen_integrity")
+    return required
+
+
+class RequirementsResponse(BaseModel):
+    exam_id: int
+    checks: list[str]
+
+
+@router.get("/requirements/{exam_id}", response_model=RequirementsResponse)
+def get_requirements(
+    exam_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_student),
+):
+    """Which pre-exam checks the student must pass for this exam."""
+    assignment = db.query(ExamAssignment).filter(
+        ExamAssignment.exam_id == exam_id,
+        ExamAssignment.student_id == current_user.id,
+    ).first()
+    if not assignment:
+        raise HTTPException(status_code=403, detail="You are not assigned to this exam")
+    checks = required_checks(assignment.exam)
+    return RequirementsResponse(exam_id=exam_id, checks=[c for c in ALL_CHECKS if c in checks])
+
+
 @router.post("/report", response_model=SecurityReportResponse)
 def submit_security_report(
     body: SecurityReportRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_student),
 ):
     """
-    Submit a pre-exam security check report.
+    Record the result of the pre-exam security check for an exam.
 
-    Stores the security check results for audit purposes.
+    A passed check is required before the exam package can be downloaded
+    for the first time, so the check cannot be skipped by URL.
     """
-    report_id = hashlib.sha256(
-        f"{current_user.id}:{datetime.now(timezone.utc).isoformat()}".encode()
-    ).hexdigest()[:16]
+    if body.exam_id is None:
+        raise HTTPException(status_code=400, detail="exam_id is required")
+    assignment = db.query(ExamAssignment).filter(
+        ExamAssignment.exam_id == body.exam_id,
+        ExamAssignment.student_id == current_user.id,
+    ).first()
+    if not assignment:
+        raise HTTPException(status_code=403, detail="You are not assigned to this exam")
+
+    statuses = {r.check_name: r.status for r in body.results}
+    passed = all(statuses.get(c) == "passed" for c in required_checks(assignment.exam))
+
+    check = PreExamCheck(
+        student_id=current_user.id,
+        exam_id=body.exam_id,
+        passed=passed,
+        overall_score=body.overall_score,
+        risk_level=body.risk_level[:20],
+        results=[r.model_dump() for r in body.results],
+        ip_address=request.client.host if request.client else None,
+    )
+    db.add(check)
+    db.commit()
+    db.refresh(check)
 
     return SecurityReportResponse(
-        id=int(report_id, 16) % (10**9),
+        id=check.id,
         status="recorded",
-        message="Security report submitted successfully",
+        message="Security check passed" if passed else "Security check did not pass",
+        passed=passed,
     )

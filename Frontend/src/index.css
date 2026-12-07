@@ -1,6 +1,5 @@
 @import "tailwindcss";
 
-
 @theme {
   --color-error-container: #ffdad6;
   --color-on-primary-container: #8293ba;
@@ -42,6 +41,7 @@
   --color-on-secondary: #ffffff;
   --color-surface-bright: #f8f9fa;
   --color-error: #ba1a1a;
+  --color-warning: #8a5300; /* amber, used by text-/bg-/border-warning */
   --color-on-primary-fixed: #071b3b;
   --color-on-tertiary-fixed-variant: #005137;
   --color-primary-container: #1a2b4c;
@@ -58,6 +58,14 @@
   --spacing-lg: 48px;
   --spacing-xl: 80px;
   --spacing-container-max: 1280px;
+  /* max-w-* looks up --max-width-* before --spacing-*. Without these,
+     max-w-md resolved to the 24px spacing token and every dialog or card
+     using it collapsed to a sliver. Values are Tailwind's defaults. */
+  --max-width-xs: 20rem;
+  --max-width-sm: 24rem;
+  --max-width-md: 28rem;
+  --max-width-lg: 32rem;
+  --max-width-xl: 36rem;
 
   --font-sans: 'Inter', sans-serif;
   --font-display: 'Inter', sans-serif;
@@ -78,6 +86,24 @@
   --text-label-md--line-height: 1.4;
   --text-label-sm: 12px;
   --text-label-sm--line-height: 1.2;
+  /* Used across pages but never defined, so those labels fell back to
+     whatever size their parent had. */
+  --text-headline-xs: 18px;
+  --text-headline-xs--line-height: 1.4;
+  --text-title-md: 18px;
+  --text-title-md--line-height: 1.4;
+  --text-body-sm: 14px;
+  --text-body-sm--line-height: 1.5;
+  --text-body-xs: 12px;
+  --text-body-xs--line-height: 1.5;
+  --text-label-lg: 16px;
+  --text-label-lg--line-height: 1.4;
+  --text-label-xs: 11px;
+  --text-label-xs--line-height: 1.2;
+}
+
+html {
+  color-scheme: light;
 }
 
 body {
@@ -88,21 +114,26 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.material-symbols-outlined {
-  font-family: 'Material Symbols Outlined';
-  font-weight: normal;
-  font-style: normal;
-  font-size: 24px;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-block;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  -webkit-font-feature-settings: 'liga';
-  -webkit-font-smoothing: antialiased;
-  font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+/* Icons. In the base layer so size utilities (text-[64px], text-sm) win.
+   Components use .skillo-icon: Google's font CSS pins .material-symbols-outlined at 24px. */
+@layer base {
+  .material-symbols-outlined,
+  .skillo-icon {
+    font-family: 'Material Symbols Outlined';
+    font-weight: normal;
+    font-style: normal;
+    font-size: 24px;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    display: inline-block;
+    white-space: nowrap;
+    word-wrap: normal;
+    direction: ltr;
+    -webkit-font-feature-settings: 'liga';
+    -webkit-font-smoothing: antialiased;
+    font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+  }
 }
 
 .focus-ring:focus {
@@ -139,7 +170,7 @@ body {
   height: calc(100vh - 64px);
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1023.98px) { /* matches Tailwind lg */
   .lockdown-layout { grid-template-columns: 1fr; height: auto; }
 }
 
@@ -248,4 +279,20 @@ body {
   .teacher-top { margin-left: 0 !important; width: 100% !important; }
   .bento-grid { grid-template-columns: 1fr; }
   .bento-grid > * { grid-column: 1 / -1 !important; }
+}
+
+/* Keyboard users need to see where they are; mouse clicks stay unmarked. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
+}
+
+/* Respect the system setting for less motion (pulses, spinners, scaling). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

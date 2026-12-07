@@ -1,14 +1,14 @@
 # pyrefly: ignore [missing-import]
 import re
 
-from fastapi import APIRouter, Depends, Query, Request, status as http_status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status as http_status
 # pyrefly: ignore [missing-import]
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, require_student, require_teacher_or_admin
 from app.database import get_db
 from app.models.user import User
-from app.schemas.auth import UserResponse
+from app.schemas.auth import StudentSummaryResponse
 from app.schemas.device import DeviceBindRequest
 from app.schemas.analytics import (
     CoreAnalyticsResponse,
@@ -28,7 +28,7 @@ from app.services.ai_service import AIService
 router = APIRouter(prefix="/students", tags=["Students"])
 
 
-@router.get("", response_model=list[UserResponse])
+@router.get("", response_model=list[StudentSummaryResponse])
 def list_students(
     batch: str | None = Query(None),
     year: str | None = Query(None),
@@ -38,7 +38,15 @@ def list_students(
     current_user: User = Depends(require_teacher_or_admin),
 ):
     q = db.query(User).filter(User.role == "student")
-    if current_user.role == "teacher" and current_user.institution_id:
+    if current_user.role == "teacher":
+        # Teachers only see students of their own institution. Without an
+        # institution, a self-registered teacher would otherwise see every
+        # student on the platform.
+        if not current_user.institution_id:
+            raise HTTPException(
+                status_code=http_status.HTTP_403_FORBIDDEN,
+                detail="Your account is not linked to an institution. Ask your administrator to link it.",
+            )
         q = q.filter(User.institution_id == current_user.institution_id)
     if batch:
         q = q.filter(User.batch == batch)
@@ -57,6 +65,15 @@ def get_my_exams(
     current_user: User = Depends(get_current_user),
 ):
     return ExamService.get_my_exams(db, current_user)
+
+
+@router.get("/my-exams/overview")
+def get_my_exam_overview(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_student),
+):
+    """The student's exams, upcoming and past, with released results."""
+    return ExamService.get_my_exam_overview(db, current_user)
 
 
 @router.get("/exams/{exam_id}/offline-package", response_model=OfflinePackageResponse)
@@ -200,6 +217,17 @@ def get_my_submission(
         user=current_user,
     )
 
+@router.get("/exams/{exam_id}/review")
+def get_my_review(
+    exam_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_student),
+):
+    """The student's answers question by question, once results are out and
+    the teacher has turned answer review on."""
+    return ExamService.get_my_review(db=db, exam_id=exam_id, user=current_user)
+
+
 # ── Voice Verification ──
 
 CORE_WORDS = ["my", "identity", "is", "verified", "for", "secure", "exam"]
@@ -233,7 +261,14 @@ def voice_verify(
     Uses ordered subsequence matching to ensure words appear in the correct
     sequence, preventing random keyword stuffing from passing.
     """
-    matched, total, passed = verify_phrase(body.transcript)
+    from app.models.exam import ExamAssignment
+    assigned = db.query(ExamAssignment.id).filter(
+        ExamAssignment.exam_id == exam_id,
+        ExamAssignment.student_id == current_user.id,
+    ).first()
+    if not assigned:
+        raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="You are not assigned to this exam")
+    matched, total, passed = verify_phrase(body.transcript[:500])
     return VoiceVerifyResponse(
         matched=matched,
         total=total,

@@ -1,0 +1,89 @@
+# Skillo with its database and web server. Steps: DEPLOY.md
+name: skillo
+
+# Docker keeps logs forever unless told not to.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  web:
+    build:
+      context: ./Frontend
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+        VITE_APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:-}
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      SITE_URL: ${SITE_URL:-http://localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - certificates:/data
+
+  # Not reachable from outside: everything goes through web.
+  backend:
+    build: ./Backend
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://skillo:${POSTGRES_PASSWORD}@db:5432/skillo
+      SECRET_KEY: ${SECRET_KEY:?Put a SECRET_KEY in .env, see DEPLOY.md}
+      FRONTEND_URL: ${SITE_URL:-http://localhost}
+      CORS_ORIGINS: '["${SITE_URL:-http://localhost}"]'
+      UPLOAD_DIR: /data/uploads
+      SENTRY_ENVIRONMENT: production
+    volumes:
+      - uploads:/data/uploads
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: skillo
+      POSTGRES_DB: skillo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Put a POSTGRES_PASSWORD in .env, see DEPLOY.md}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      # Over the network: during its first setup the database only answers locally.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "skillo"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Live video for students on other networks. Linux servers only. To switch it
+  # on, see coturn/README.md.
+  coturn:
+    profiles: [relay]
+    image: coturn/coturn:4.19-alpine
+    restart: unless-stopped
+    logging: *logging
+    network_mode: host # it uses hundreds of ports
+    user: root # to read the certificate; the relay itself runs as nobody
+    entrypoint: ["sh", "/relay/docker.sh"]
+    environment:
+      SITE_URL: ${SITE_URL:-http://localhost}
+      TURN_SECRET: ${TURN_SECRET:-}
+      RELAY_IP: ${RELAY_IP:-}
+    volumes:
+      - ./coturn:/relay:ro
+      - certificates:/certificates:ro
+
+volumes:
+  database:
+  uploads:
+  certificates:

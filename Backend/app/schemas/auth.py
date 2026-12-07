@@ -1,7 +1,7 @@
 import re
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 PUBLIC_ROLES = frozenset({"student", "teacher"})
@@ -70,7 +70,6 @@ class UserUpdate(BaseModel):
     institution_id: int | None = None
     department_id: int | None = None
     roll_number: str | None = None
-    profile_photo_url: str | None = None
     department: str | None = None
     subjects: str | None = None
     designation: str | None = None
@@ -97,12 +96,21 @@ class UserUpdate(BaseModel):
             raise ValueError("Invalid alternate contact number format")
         return v
 
-    @field_validator("profile_photo_url")
-    @classmethod
-    def validate_url(cls, v: str | None) -> str | None:
-        if v is not None and not v.startswith(("http://", "https://", "/uploads/")):
-            raise ValueError("Invalid photo URL format")
-        return v
+
+class StudentSummaryResponse(BaseModel):
+    """What a teacher needs to pick students: no phone, address or profile details."""
+    id: int
+    name: str
+    email: str
+    roll_number: str | None = None
+    batch: str | None = None
+    branch: str | None = None
+    division: str | None = None
+    year: str | None = None
+    institution_id: int | None = None
+    profile_photo_url: str | None = None
+
+    model_config = {"from_attributes": True}
 
 
 class UserResponse(BaseModel):
@@ -134,6 +142,7 @@ class UserResponse(BaseModel):
     notification_preferences: str | None = None
     is_active: bool
     is_verified: bool
+    is_approved: bool
     last_login: datetime | None = None
     created_at: datetime
     updated_at: datetime | None = None
@@ -196,6 +205,7 @@ class ResetPasswordResponse(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
+    email: EmailStr
     otp: str
 
 
@@ -236,11 +246,11 @@ class TOTPSetupResponse(BaseModel):
 
 class TOTPVerifyRequest(BaseModel):
     temp_token: str
-    totp_code: str
+    code: str
 
 
 class TOTPEnableRequest(BaseModel):
-    totp_code: str
+    code: str
 
 
 class TOTPDisableRequest(BaseModel):
@@ -289,6 +299,12 @@ class AccountDeleteRequest(BaseModel):
 class AdminUserUpdate(BaseModel):
     is_active: bool | None = None
     role: str | None = None
+    is_approved: bool | None = None
+    # An admin can vouch for an address when the code does not arrive.
+    is_verified: bool | None = None
+    institution_id: int | None = None
+    department_id: int | None = None
+    batch: str | None = Field(None, max_length=255)
 
     @field_validator("role")
     @classmethod
@@ -298,15 +314,9 @@ class AdminUserUpdate(BaseModel):
         return v
 
 
-class BulkInviteRequest(BaseModel):
-    role: str = "student"
-
-    @field_validator("role")
-    @classmethod
-    def validate_role(cls, v: str) -> str:
-        if v not in PUBLIC_ROLES:
-            raise ValueError(f"Invalid role '{v}'. Must be one of {sorted(PUBLIC_ROLES)}")
-        return v
+class ResetLinkRequest(BaseModel):
+    # False: give the admin the link to pass on, for people email does not reach
+    by_email: bool = True
 
 
 class ProfileCompletionResponse(BaseModel):

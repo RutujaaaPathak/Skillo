@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -84,6 +85,7 @@ def _create_oauth_user(db: Session, email: str, name: str, provider: str, oauth_
         hashed_password=hash_password(temp_password),
         role=role,
         is_verified=True,
+        is_approved=role != "teacher",
         oauth_provider=provider,
         oauth_id=oauth_id,
     )
@@ -144,9 +146,17 @@ def oauth_login(
             detail="Email not provided by OAuth provider",
         )
 
+    if str(payload.get("email_verified")).lower() != "true":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Confirm your email with {provider.title()} first",
+        )
+
     user = db.query(User).filter(User.email == email).first()
 
     if user:
+        if not user.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
         if user.oauth_provider and user.oauth_provider != provider:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -154,6 +164,12 @@ def oauth_login(
             )
         user.oauth_provider = provider
         user.oauth_id = oauth_id
+        if not user.is_verified:
+            # The provider vouches for the email. Whoever signed up with it
+            # never did, so their password and sessions must stop working.
+            user.is_verified = True
+            user.hashed_password = hash_password(secrets.token_urlsafe(32))
+            db.query(RefreshToken).filter(RefreshToken.user_id == user.id).update({RefreshToken.is_revoked: True})
         db.commit()
     else:
         user = _create_oauth_user(db, email, name, provider, oauth_id, role)

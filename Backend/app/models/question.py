@@ -26,6 +26,8 @@ class Question(Base):
     ai_prompt_used: Mapped[str | None] = mapped_column(String(50), nullable=True)
     generation_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # The teacher lets students practise with it (which shows the answer).
+    practice_shared: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 

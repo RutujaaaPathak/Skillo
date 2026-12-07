@@ -1,21 +1,21 @@
 import { api } from './api.js';
 
+const filled = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null));
+
 export const adminService = {
-  getDashboard: () => api.get('/admin/dashboard'),
+  // `start` and `end` are Dates around the admin's own day.
+  getDashboard: (start, end) => api.get(`/admin/dashboard?start=${start.toISOString()}&end=${end.toISOString()}`),
+  getActivity: (params) => api.get(`/admin/activity?${filled(params)}`),
+  getAnnouncements: (params) => api.get(`/announcements/all?${filled(params)}`),
+  createAnnouncement: (data) => api.post('/announcements', data),
+  updateAnnouncement: (id, data) => api.patch(`/announcements/${id}`, data),
   getAnalytics: (range) => api.get(`/admin/analytics?range=${range}`),
-  getBatches: () => api.get('/admin/batches'),
-  createBatch: (data) => api.post('/admin/batches', data),
-  getDepartments: () => api.get('/departments'),
   createDepartment: (data) => api.post('/departments', data),
   updateDepartment: (id, data) => api.put(`/departments/${id}`, data),
-  deleteDepartment: (id) => api.delete(`/departments/${id}`),
-  getInstitutions: () => api.get('/institutions'),
+  getInstitutions: () => api.get('/admin/institutions'),
+  getInstitution: (id) => api.get(`/admin/institutions/${id}`),
   createInstitution: (data) => api.post('/institutions', data),
   updateInstitution: (id, data) => api.put(`/institutions/${id}`, data),
-  deleteInstitution: (id) => api.delete(`/institutions/${id}`),
-  getStudents: () => api.get('/admin/students'),
+  renameBatch: (institutionId, name, newName) => api.post(`/admin/institutions/${institutionId}/batches/rename`, { name, new_name: newName }),
   getSubscriptions: () => api.get('/admin/subscriptions'),
-  getTeachers: () => api.get('/admin/teachers'),
-  getPolicies: () => api.get('/admin/policies'),
-  updatePolicy: (id, data) => api.patch(`/admin/policies/${id}`, data),
 };

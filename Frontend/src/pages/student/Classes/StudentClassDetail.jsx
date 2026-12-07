@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import StudentLayout from '../../../components/StudentLayout.jsx'
 import Icon from '../../../components/Icon.jsx'
 import { classService } from '../../../services/classService.js'
+import { chooseExam } from '../../../utils/examTiming.js'
 
 export default function StudentClassDetail() {
   const { classId } = useParams()
@@ -58,7 +59,7 @@ export default function StudentClassDetail() {
           )}
           <div className="flex items-center gap-lg text-sm text-on-surface-variant">
             <span className="flex items-center gap-xs"><Icon name="person" className="text-sm" /> Teacher: {cls.teacher_name}</span>
-            <span className="flex items-center gap-xs"><Icon name="people" className="text-sm" /> {cls.student_count} Students</span>
+            <span className="flex items-center gap-xs"><Icon name="people" className="text-sm" /> {cls.student_count} {cls.student_count === 1 ? 'student' : 'students'}</span>
           </div>
         </div>
 
@@ -67,29 +68,29 @@ export default function StudentClassDetail() {
         {exams.length === 0 ? (
           <div className="bg-surface border border-dashed border-outline-variant rounded-xl p-xl text-center">
             <Icon name="assignment" className="text-on-surface-variant text-[36px] mb-sm" />
-            <p className="text-sm text-on-surface-variant">No exams have been assigned to this class yet.</p>
+            <p className="text-sm text-on-surface-variant">You have no exams in this class yet.</p>
           </div>
         ) : (
           <div className="grid md:grid-cols-2 gap-md">
             {exams.map(ex => {
-              const isAssigned = ex.assignment_status === 'assigned'
-              const isStarted = ex.assignment_status === 'started'
-              const isSubmitted = ex.assignment_status === 'submitted' || ex.assignment_status === 'reviewed'
-              const isActive = ex.status === 'active'
-              const canStart = (isAssigned || isStarted) && isActive
+              const isSubmitted = ex.progress === 'submitted'
+              const canStart = ex.status === 'active' && !isSubmitted
+              const isStarted = canStart && ex.progress === 'in_progress'
               return (
                 <div key={ex.exam_id} className="bg-surface border border-outline-variant rounded-xl p-md">
                   <div className="flex items-start justify-between mb-sm">
                     <h4 className="text-base font-bold text-primary">{ex.exam_title}</h4>
                     <span className={`pill text-xs font-bold ${
-                      isSubmitted ? 'bg-success-container text-success' :
-                      isStarted ? 'bg-secondary-container text-secondary' :
-                      isAssigned && isActive ? 'bg-error-container text-error' :
+                      isSubmitted ? 'bg-tertiary-fixed text-on-tertiary-fixed-variant' :
+                      isStarted ? 'bg-secondary-fixed text-on-secondary-fixed-variant' :
+                      canStart ? 'bg-error-container text-error' :
                       'bg-surface-container-high text-on-surface-variant'
                     }`}>
                       {isSubmitted ? 'Completed' :
                        isStarted ? 'In Progress' :
-                       isAssigned && isActive ? 'Available' :
+                       canStart ? 'Available' :
+                       ex.status === 'cancelled' ? 'Cancelled' :
+                       ex.status === 'completed' ? 'Closed' :
                        'Scheduled'}
                     </span>
                   </div>
@@ -99,9 +100,7 @@ export default function StudentClassDetail() {
                     {canStart && (
                       <button
                         onClick={() => {
-                          localStorage.setItem('active_exam_id', ex.exam_id)
-                          localStorage.removeItem('session_token')
-                          localStorage.removeItem('offline_package')
+                          chooseExam(ex.exam_id)
                           navigate('/student/exams/instructions')
                         }}
                         className="inline-flex h-9 px-md items-center bg-primary text-on-primary rounded-lg text-label-sm font-bold hover:opacity-90"
@@ -110,7 +109,7 @@ export default function StudentClassDetail() {
                       </button>
                     )}
                     {isSubmitted && (
-                      <Link to={`/student/exams/result?exam_id=${ex.exam_id}`} className="inline-flex h-9 px-md items-center bg-surface-container-high text-on-surface-variant rounded-lg text-label-sm font-bold hover:bg-surface-container-higher">
+                      <Link to={`/student/exams/result?exam=${ex.exam_id}`} className="inline-flex h-9 px-md items-center bg-surface-container-high text-on-surface-variant rounded-lg text-label-sm font-bold hover:bg-surface-container-higher">
                         View Result
                       </Link>
                     )}

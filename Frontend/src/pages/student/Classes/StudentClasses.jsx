@@ -8,6 +8,7 @@ export default function StudentClasses() {
   const navigate = useNavigate()
   const [classes, setClasses] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [showJoin, setShowJoin] = useState(false)
   const [code, setCode] = useState('')
   const [joining, setJoining] = useState(false)
@@ -16,11 +17,12 @@ export default function StudentClasses() {
 
   const fetchClasses = useCallback(async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const data = await classService.getMyClasses()
       setClasses(Array.isArray(data) ? data : [])
-    } catch {
-      setClasses([])
+    } catch (e) {
+      setLoadError(e.message || 'Your classes could not be loaded.')
     } finally {
       setLoading(false)
     }
@@ -67,6 +69,8 @@ export default function StudentClasses() {
 
         {loading ? (
           <div className="text-center py-xl text-on-surface-variant">Loading classes...</div>
+        ) : loadError ? (
+          <div className="rounded-lg bg-error-container p-sm text-label-md text-error font-bold" role="alert">{loadError}</div>
         ) : classes.length === 0 ? (
           <div className="text-center py-xl max-w-md mx-auto">
             <Icon name="groups" className="text-on-surface-variant text-[48px] mb-md" />
@@ -87,7 +91,7 @@ export default function StudentClasses() {
                 )}
                 <div className="flex items-center gap-sm mb-md text-xs text-on-surface-variant">
                   <span className="flex items-center gap-xs"><Icon name="person" className="text-sm" /> {c.teacher_name}</span>
-                  <span className="flex items-center gap-xs"><Icon name="people" className="text-sm" /> {c.student_count} Students</span>
+                  <span className="flex items-center gap-xs"><Icon name="people" className="text-sm" /> {c.student_count} {c.student_count === 1 ? 'student' : 'students'}</span>
                 </div>
                 <button onClick={() => navigate(`/student/classes/${c.id}`)} className="inline-flex h-9 px-md items-center bg-primary text-on-primary rounded-lg text-label-sm font-bold hover:opacity-90">
                   View Class
@@ -104,13 +108,18 @@ export default function StudentClasses() {
               {joinedClass ? (
                 <>
                   <div className="p-lg text-center">
-                    <div className="w-16 h-16 rounded-full bg-success-container text-success flex items-center justify-center mx-auto mb-md">
+                    <div className="w-16 h-16 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center mx-auto mb-md">
                       <Icon name="check_circle" className="text-3xl" />
                     </div>
                     <h3 className="text-xl font-bold text-primary mb-xs">Class Joined Successfully</h3>
                     <p className="text-lg font-bold text-on-surface mb-xs">You have joined:</p>
                     <p className="text-lg font-bold text-primary">{joinedClass.name}</p>
                     <p className="text-sm text-on-surface-variant mb-lg">{joinedClass.subject}</p>
+                    {joinedClass.clashing_exams.length > 0 && (
+                      <p className="text-sm font-bold text-warning mb-lg" role="alert">
+                        You did not get {joinedClass.clashing_exams.join(', ')}, because you have another exam at that time. Tell your teacher.
+                      </p>
+                    )}
                     <button onClick={() => { handleCloseJoin(); navigate(`/student/classes/${joinedClass.id}`) }} className="btn-primary px-lg py-sm">
                       View Class
                     </button>
@@ -120,12 +129,13 @@ export default function StudentClasses() {
                 <>
                   <div className="flex items-center justify-between p-lg border-b border-outline-variant">
                     <h3 className="text-xl font-bold text-primary">Join a Class</h3>
-                    <button onClick={handleCloseJoin} className="p-xs hover:bg-surface-container-high rounded-full"><Icon name="close" className="text-xl" /></button>
+                    <button type="button" aria-label="Close" onClick={handleCloseJoin} className="p-xs hover:bg-surface-container-high rounded-full"><Icon name="close" className="text-xl" /></button>
                   </div>
                   <div className="p-lg">
                     <p className="text-sm text-on-surface-variant mb-md">Enter the 6-character class code provided by your teacher.</p>
                     <input
                       type="text"
+                      aria-label="Class code"
                       className="input text-center text-2xl font-extrabold text-primary tracking-[0.3em] uppercase"
                       placeholder="X7K29P"
                       maxLength={6}
@@ -134,7 +144,7 @@ export default function StudentClasses() {
                       onKeyDown={e => { if (e.key === 'Enter') handleJoin() }}
                       autoFocus
                     />
-                    {joinError && <p className="text-xs text-error mt-sm flex items-center gap-1"><Icon name="error" className="text-xs" />{joinError}</p>}
+                    {joinError && <p role="alert" className="text-xs text-error mt-sm flex items-center gap-1"><Icon name="error" className="text-xs" />{joinError}</p>}
                     <button onClick={handleJoin} disabled={code.length !== 6 || joining} className="btn-primary w-full mt-md py-sm disabled:opacity-50">
                       {joining ? 'Joining...' : 'Join Class'}
                     </button>

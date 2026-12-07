@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends, Request, UploadFile, File
 from sqlalchemy.orm import Session
-from starlette.datastructures import URL
 
 from app.core.config import settings
 from app.core.dependencies import get_current_user
@@ -9,10 +8,6 @@ from app.database import get_db
 from app.models.user import User
 from app.services.auth_service import AuthService
 from app.services.upload_service import UploadService
-
-
-def _full_url(request: Request, path: str) -> str:
-    return str(URL(scheme=request.url.scheme, hostname=request.url.hostname, port=request.url.port, path=path))
 
 
 router = APIRouter(prefix="/profile", tags=["Profile"])
@@ -28,13 +23,13 @@ def upload_profile_photo(
 ):
     UploadService.validate_image(file)
     old_url = current_user.profile_photo_url
-    rel_path = UploadService.save_upload(file, subdir="profile")
-    full_url = _full_url(request, rel_path)
+    # Without the site's address, so it still works when that changes.
+    path = UploadService.save_upload(file, subdir="profile")
     UploadService.delete_upload(old_url)
-    current_user.profile_photo_url = full_url
+    current_user.profile_photo_url = path
     db.commit()
     db.refresh(current_user)
-    return {"profile_photo_url": full_url, "user": AuthService._build_user_dict(current_user)}
+    return {"profile_photo_url": path, "user": AuthService._build_user_dict(current_user)}
 
 
 @router.delete("/photo")

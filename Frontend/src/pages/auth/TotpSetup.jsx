@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { authService } from '../../services/authService.js';
 import Icon from '../../components/Icon.jsx';
@@ -154,11 +155,8 @@ export default function TotpSetup() {
                     Open your authenticator app and scan this QR code.
                   </p>
                   <div className="bg-surface rounded-lg p-md flex justify-center mb-md">
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(uri)}`}
-                      alt="QR Code"
-                      className="rounded-lg"
-                    />
+                    {/* Drawn here, because the code holds the person's secret key. */}
+                    {uri && <QRCodeSVG value={uri} size={180} marginSize={4} title="QR code for your authenticator app" />}
                   </div>
                   <div className="bg-background rounded-lg p-md">
                     <p className="text-label-sm text-on-surface-variant mb-xs">Or enter this key manually:</p>

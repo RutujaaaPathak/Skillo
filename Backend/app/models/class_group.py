@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -28,6 +28,7 @@ class ClassGroup(Base):
 
 class ClassMember(Base):
     __tablename__ = "class_members"
+    __table_args__ = (UniqueConstraint("class_id", "student_id", name="uq_class_member"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     class_id: Mapped[int] = mapped_column(Integer, ForeignKey("class_groups.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -41,6 +42,7 @@ class ClassMember(Base):
 
 class ExamClass(Base):
     __tablename__ = "exam_classes"
+    __table_args__ = (UniqueConstraint("exam_id", "class_id", name="uq_exam_class"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     exam_id: Mapped[int] = mapped_column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -48,5 +50,5 @@ class ExamClass(Base):
     assign_to_future_members: Mapped[bool] = mapped_column(Boolean, default=False)
     assigned_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
-    exam = relationship("Exam", lazy="joined")
+    exam = relationship("Exam", back_populates="class_links", lazy="joined")
     class_group = relationship("ClassGroup", back_populates="exam_links")

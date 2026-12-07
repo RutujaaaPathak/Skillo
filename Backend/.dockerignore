@@ -1,0 +1,14 @@
+# Secrets and people's data must never end up in an image.
+.env
+.env.*
+*.db
+*.sqlite*
+*.local.md
+uploads/
+
+venv/
+.venv/
+**/__pycache__/
+.pytest_cache/
+tests/
+test_questions.pdf

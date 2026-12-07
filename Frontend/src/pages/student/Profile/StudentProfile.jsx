@@ -3,6 +3,7 @@ import StudentLayout from '../../../components/StudentLayout.jsx';
 import Icon from '../../../components/Icon.jsx';
 import { useAuth } from '../../../context/AuthContext.jsx';
 import { authService } from '../../../services/authService.js';
+import { photoUrl } from '../../../services/api.js';
 
 let fieldIdCounter = 0;
 function nextFieldId() { return `field-${++fieldIdCounter}`; }
@@ -309,7 +310,7 @@ export default function StudentProfile() {
     ? user.name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2)
     : 'ST';
 
-  const photoSrc = user?.profile_photo_url;
+  const photoSrc = photoUrl(user?.profile_photo_url);
 
   return (
     <StudentLayout title="My Profile">
@@ -468,7 +469,7 @@ export default function StudentProfile() {
                     }}
                   >
                     <option value="">Select Institution</option>
-                    {(institutions || []).map(inst => (
+                    {(institutions || []).filter(i => i.is_active || i.id === user?.institution_id).map(inst => (
                       <option key={inst.id} value={inst.id}>{inst.name} ({inst.code})</option>
                     ))}
                   </select>
@@ -488,7 +489,7 @@ export default function StudentProfile() {
                       onChange={e => setFormField('department_id', e.target.value ? Number(e.target.value) : null)}
                     >
                       <option value="">Select Department</option>
-                      {(departments || []).map(dept => (
+                      {(departments || []).filter(d => d.is_active || d.id === user?.department_id).map(dept => (
                         <option key={dept.id} value={dept.id}>{dept.name} ({dept.code})</option>
                       ))}
                     </select>

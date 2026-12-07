@@ -1,15 +1,16 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_current_user, require_teacher_or_admin
+from app.core.dependencies import get_current_user, require_admin, require_teacher_or_admin
 from app.database import get_db
 from app.models.user import User
 from app.schemas.exam import (
     ConflictCheckResponse, ExamAssignCreate, ExamAssignmentResponse, ExamCancelRequest,
     ExamCreate, ExamQuestionBulkCreate, ExamQuestionResponse, ExamRescheduleRequest,
-    ExamResponse, ExamUpdate, StudentConflictCheckResponse,
+    ExamResponse, ExamRulesBody, ExamUpdate, StudentConflictCheckResponse,
 )
 from app.services.exam_service import ExamService
 
@@ -31,6 +32,16 @@ def list_exams(
     current_user: User = Depends(get_current_user),
 ):
     return ExamService.get_all(db, current_user)
+
+
+@router.get("/rules", response_model=ExamRulesBody)
+def get_rules(db: Session = Depends(get_db), current_user: User = Depends(require_teacher_or_admin)):
+    return ExamService.get_rules(db)
+
+
+@router.put("/rules", response_model=ExamRulesBody)
+def set_rules(body: ExamRulesBody, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    return ExamService.set_rules(db, admin, body)
 
 
 @router.get("/{exam_id}", response_model=ExamResponse)
@@ -115,6 +126,36 @@ def add_exam_questions(
     current_user: User = Depends(require_teacher_or_admin),
 ):
     return ExamService.add_questions(db, exam_id, body, current_user)
+
+
+@router.put("/{exam_id}/questions", response_model=list[ExamQuestionResponse])
+def replace_exam_questions(
+    exam_id: int,
+    body: ExamQuestionBulkCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_teacher_or_admin),
+):
+    """Set the exam's questions, marks and order (before anyone starts)."""
+    return ExamService.replace_questions(db, exam_id, body, current_user)
+
+
+class EditInfoResponse(BaseModel):
+    exam_id: int
+    status: str
+    mode: str  # all | limited | none
+    started_count: int
+    safe_fields: list[str]
+    message: str | None = None
+
+
+@router.get("/{exam_id}/edit-info", response_model=EditInfoResponse)
+def get_edit_info(
+    exam_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_teacher_or_admin),
+):
+    """What can still change on this exam, and why."""
+    return ExamService.edit_info(db, exam_id, current_user)
 
 
 @router.get("/{exam_id}/questions", response_model=list[ExamQuestionResponse])

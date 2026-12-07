@@ -1,7 +1,7 @@
 export const GAZE_THRESHOLDS = {
   WARNING_DURATION: 3000,
   VIOLATION_DURATION: 7000,
-  SMOOTHING_WINDOW: 15,
+  SMOOTHING_WINDOW: 5, // frames; tracking runs at ~5 fps, so about 1 second
   YAW_NORMAL: 0.12,
   YAW_DEVIATION: 0.25,
   PITCH_NORMAL_DOWN: 0.18,
@@ -10,7 +10,7 @@ export const GAZE_THRESHOLDS = {
   OFFSET_NORMAL: 0.06,
   OFFSET_DEVIATION: 0.12,
   MIN_CONFIDENCE: 0.35,
-  CALIBRATION_FRAMES: 30,
+  CALIBRATION_FRAMES: 30, // about 6 seconds at ~5 fps
 };
 
 export function estimateHeadPose(landmarks, faceWidth, faceHeight) {

@@ -28,7 +28,6 @@ export default function TeacherDashboard({ page, setPage }) {
   const [error, setError] = useState(null)
   const [subjectFilter, setSubjectFilter] = useState('')
   const [dateRange, setDateRange] = useState('all')
-  const [expandedSubject, setExpandedSubject] = useState(null)
   const [previousIntegrity, setPreviousIntegrity] = useState(null)
 
   const downloadCSV = (filename, headers, rows) => {
@@ -130,7 +129,6 @@ export default function TeacherDashboard({ page, setPage }) {
   const scheduled = exams.filter(e => e.status === 'scheduled')
   const active = exams.filter(e => e.status === 'active')
   const today = exams.filter(e => new Date(e.start_time).toDateString() === new Date().toDateString())
-  const upcoming = exams.filter(e => e.status !== 'draft' && new Date(e.start_time) > new Date())
 
   const teacherInfo = [user?.department, user?.college].filter(Boolean).join(' — ')
 
@@ -253,11 +251,12 @@ export default function TeacherDashboard({ page, setPage }) {
 
         <section className="col-span-12 card p-md">
           <h2 className="text-xl font-bold text-primary mb-md">Quick Actions</h2>
-          <div className="grid md:grid-cols-6 gap-sm">
+          <div className="grid md:grid-cols-7 gap-sm">
             {[
               ['Create Exam', 'add', 'createExam'],
               ['Schedule', 'event', 'scheduling'],
-              ['Classes', 'group', 'classes'],
+              ['Classes', 'groups', 'classes'],
+              ['Assign Students', 'group_add', 'assignStudents'],
               ['Question Bank', 'database', 'questionBank'],
               ['Reports', 'analytics', 'reports'],
               ['Live Room', 'videocam', 'liveRoom'],
@@ -360,11 +359,11 @@ export default function TeacherDashboard({ page, setPage }) {
               {announcements.map(a => (
                 <div key={a.id} className="border border-outline-variant rounded-lg p-md">
                   <div className="flex items-center gap-sm mb-xs">
-                    <span className="pill bg-secondary-fixed text-secondary text-xs capitalize">{a.category}</span>
+                    {a.category !== 'general' && <span className="pill bg-secondary-fixed text-secondary text-xs capitalize">{a.category}</span>}
                     <span className="text-xs text-on-surface-variant">{new Date(a.created_at).toLocaleDateString()}</span>
                   </div>
-                  <h3 className="font-bold text-primary">{a.title}</h3>
-                  <p className="text-sm text-on-surface-variant mt-xs line-clamp-2">{a.content}</p>
+                  <h3 className="font-bold text-primary break-words">{a.title}</h3>
+                  <p className="text-sm text-on-surface-variant mt-xs whitespace-pre-line break-words">{a.content}</p>
                 </div>
               ))}
             </div>
@@ -462,7 +461,7 @@ export default function TeacherDashboard({ page, setPage }) {
           )}
         </section>
 
-        <section className="col-span-6 card p-md">
+        <section className="col-span-12 card p-md">
           <div className="flex justify-between items-center mb-md">
             <h2 className="text-xl font-bold text-primary">Pending Evaluations</h2>
             {pendingList?.total > 0 && (
@@ -488,8 +487,8 @@ export default function TeacherDashboard({ page, setPage }) {
                   </div>
                 ))}
               </div>
-              <button onClick={() => setPage('reports')} className="mt-md btn-secondary px-md py-sm w-full">
-                Review All Submissions
+              <button onClick={() => setPage('answerEvaluation')} className="mt-md btn-secondary px-md py-sm w-full">
+                Mark written answers
               </button>
             </>
           ) : (
@@ -516,7 +515,7 @@ export default function TeacherDashboard({ page, setPage }) {
             </div>
             <div className="p-md border border-outline-variant rounded-lg">
               <p className="text-on-surface-variant">Pass Threshold</p>
-              <p className="text-2xl font-bold text-primary">40%</p>
+              <p className="text-2xl font-bold text-primary">Set per exam</p>
             </div>
           </div>
         </section>

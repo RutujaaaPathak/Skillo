@@ -3,6 +3,9 @@ import TeacherShell, { Icon, StatCard } from '../../../components/TeacherShell.j
 import { examService } from '../../../services/examService.js'
 import { teacherProctorService } from '../../../services/teacherProctorService.js'
 
+// The server sends UTC without a zone; read it as UTC.
+const toDate = (d) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(d) ? d : `${d}Z`)
+
 export default function SuspiciousActivityAlerts({ page, setPage }) {
   const [exams, setExams] = useState([])
   const [selectedExamId, setSelectedExamId] = useState(null)
@@ -10,6 +13,7 @@ export default function SuspiciousActivityAlerts({ page, setPage }) {
   const [filter, setFilter] = useState('All')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [busyId, setBusyId] = useState(null)
 
   const fetchExams = useCallback(async () => {
     try {
@@ -45,8 +49,21 @@ export default function SuspiciousActivityAlerts({ page, setPage }) {
 
   const shown = filter === 'All' ? events : events.filter(e => e.severity === filter.toLowerCase())
   const highCount = events.filter(e => e.severity === 'high' || e.severity === 'critical').length
-  const resolved = 0
-  const pending = events.length
+  // "Resolved" are the alerts the teacher marked as false alarms.
+  const resolved = events.filter(e => e.dismissed_at).length
+  const pending = events.length - resolved
+
+  async function setFalseAlarm(ev, dismissed) {
+    setBusyId(ev.id)
+    try {
+      await teacherProctorService.setFalseAlarm(ev.id, dismissed)
+      setEvents(prev => prev.map(e => (e.id === ev.id ? { ...e, dismissed_at: dismissed ? new Date().toISOString() : null } : e)))
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusyId(null)
+    }
+  }
 
   const severityColor = (sev) => {
     switch (sev) {
@@ -76,6 +93,7 @@ export default function SuspiciousActivityAlerts({ page, setPage }) {
       suspicious_movement: 'warning',
       window_blur: 'blur_on',
       student_verified: 'verified',
+      teacher_snapshot: 'photo_camera',
     }
     return icons[type] || 'warning'
   }
@@ -131,11 +149,15 @@ export default function SuspiciousActivityAlerts({ page, setPage }) {
               shown.map((ev, i) => {
                 const colors = severityColor(ev.severity)
                 return (
-                  <div key={ev.id || i} className="p-md hover:bg-surface-container-low flex items-center justify-between">
+                  <div key={ev.id || i} className={`p-md hover:bg-surface-container-low flex items-center justify-between gap-md ${ev.dismissed_at ? 'opacity-60' : ''}`}>
                     <div className="flex gap-md items-center min-w-0">
-                      <div className={`w-10 h-10 rounded-lg grid place-items-center flex-shrink-0 ${colors.icon}`}>
-                        <Icon>{eventIcon(ev.event_type)}</Icon>
-                      </div>
+                      {ev.screenshot_url ? (
+                        <img src={ev.screenshot_url} alt={`Webcam snapshot of ${ev.student_name || 'the student'}`} className="w-16 h-12 object-cover rounded-lg flex-shrink-0 bg-surface-container-high" />
+                      ) : (
+                        <div className={`w-10 h-10 rounded-lg grid place-items-center flex-shrink-0 ${colors.icon}`}>
+                          <Icon>{eventIcon(ev.event_type)}</Icon>
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <div className="flex items-center gap-sm">
                           <h3 className="font-bold text-primary truncate">{ev.student_name || `Student #${ev.student_id}`}</h3>
@@ -145,19 +167,32 @@ export default function SuspiciousActivityAlerts({ page, setPage }) {
                         </div>
                         <p className="text-sm text-on-surface-variant">
                           {ev.event_type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
-                          <span className="text-xs ml-sm">{new Date(ev.created_at).toLocaleTimeString()}</span>
+                          <span className="text-xs ml-sm">{toDate(ev.created_at).toLocaleTimeString()}</span>
                         </p>
                         {ev.description && (
                           <p className="text-xs text-on-surface-variant mt-xs truncate">{ev.description}</p>
                         )}
+                        {ev.dismissed_at && <p className="text-xs font-bold text-on-surface-variant mt-xs">False alarm: not counted in the risk score</p>}
                       </div>
                     </div>
+                    <div className="flex items-center gap-sm flex-shrink-0">
+                    {ev.event_type !== 'teacher_snapshot' && (
+                    <button
+                      type="button"
+                      disabled={busyId === ev.id}
+                      onClick={() => setFalseAlarm(ev, !ev.dismissed_at)}
+                      className="px-sm py-xs text-sm font-bold text-secondary hover:underline disabled:opacity-50"
+                    >
+                      {ev.dismissed_at ? 'Undo false alarm' : 'False alarm'}
+                    </button>
+                    )}
                     <button
                       onClick={() => setPage('monitoring', { examId: selectedExamId, studentId: ev.student_id, studentName: ev.student_name })}
                       className="px-sm py-xs border border-outline-variant rounded-lg text-sm flex-shrink-0 hover:bg-surface-container-high"
                     >
                       Review
                     </button>
+                    </div>
                   </div>
                 )
               })
@@ -177,6 +212,7 @@ export default function SuspiciousActivityAlerts({ page, setPage }) {
                 <li className="flex gap-xs items-center"><span className="w-2 h-2 rounded-full bg-tertiary-fixed" /> Low – Informational</li>
               </ul>
             </div>
+            <p>Mark an alert as a false alarm when the snapshot shows nothing wrong. It stays on record but no longer counts towards the student's risk score.</p>
             <p>Page auto-refreshes every 5 seconds to show the latest alerts.</p>
           </div>
         </aside>

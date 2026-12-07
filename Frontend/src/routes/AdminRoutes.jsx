@@ -1,17 +1,16 @@
 import { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 
+const Activity = lazy(() => import('../pages/admin/Activity/Activity.jsx'));
+const Announcements = lazy(() => import('../pages/admin/Announcements/Announcements.jsx'));
 const AdminDashboard = lazy(() => import('../pages/admin/Dashboard/AdminDashboard.jsx'));
 const AnalyticsDashboard = lazy(() => import('../pages/admin/Analytics/AnalyticsDashboard.jsx'));
-const BatchClassManagement = lazy(() => import('../pages/admin/Batch/BatchClassManagement.jsx'));
 const BulkInvite = lazy(() => import('../pages/admin/BulkInvite/BulkInvite.jsx'));
-const DepartmentManagement = lazy(() => import('../pages/admin/Department/DepartmentManagement.jsx'));
-const InstitutionManagement = lazy(() => import('../pages/admin/Institution/InstitutionManagement.jsx'));
+const Institutions = lazy(() => import('../pages/admin/Institution/Institutions.jsx'));
+const InstitutionDetail = lazy(() => import('../pages/admin/Institution/InstitutionDetail.jsx'));
 const ExamPolicySettings = lazy(() => import('../pages/admin/Policies/ExamPolicySettings.jsx'));
-const StudentManagement = lazy(() => import('../pages/admin/Student/StudentManagement.jsx'));
+const People = lazy(() => import('../pages/admin/People/People.jsx'));
 const SubscriptionBilling = lazy(() => import('../pages/admin/Subscription/SubscriptionBilling.jsx'));
-const TeacherManagement = lazy(() => import('../pages/admin/Teacher/TeacherManagement.jsx'));
-const UserManagement = lazy(() => import('../pages/admin/UserManagement/UserManagement.jsx'));
 
 function RouteFallback() {
   return (
@@ -26,17 +25,20 @@ export default function AdminRoutes() {
     <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="dashboard" element={<AdminDashboard />} />
+        <Route path="activity" element={<Activity />} />
+        <Route path="announcements" element={<Announcements />} />
         <Route path="analytics" element={<AnalyticsDashboard />} />
-        <Route path="batch" element={<BatchClassManagement />} />
+        <Route path="batch" element={<Navigate to="/admin/institution" replace />} />
         <Route path="bulk-invite" element={<BulkInvite />} />
-        <Route path="department" element={<DepartmentManagement />} />
-        <Route path="institution" element={<InstitutionManagement />} />
+        <Route path="department" element={<Navigate to="/admin/institution" replace />} />
+        <Route path="institution" element={<Institutions />} />
+        <Route path="institution/:id" element={<InstitutionDetail />} />
         <Route path="policies" element={<ExamPolicySettings />} />
-        <Route path="student" element={<StudentManagement />} />
+        <Route path="people" element={<People />} />
+        <Route path="student" element={<Navigate to="/admin/people?role=student" replace />} />
         <Route path="subscription" element={<SubscriptionBilling />} />
-        <Route path="teacher" element={<TeacherManagement />} />
-        <Route path="users" element={<UserManagement />} />
-        <Route path="*" element={<Navigate to="dashboard" replace />} />
+        <Route path="teacher" element={<Navigate to="/admin/people?role=teacher" replace />} />
+        <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
       </Routes>
     </Suspense>
   );

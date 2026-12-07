@@ -45,7 +45,7 @@ def list_questions(
 @router.get("/analytics", response_model=QuestionAnalytics)
 def question_analytics(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_teacher_or_admin),
 ):
     return QuestionService.get_analytics(db, current_user)
 

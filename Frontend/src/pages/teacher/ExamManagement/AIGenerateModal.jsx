@@ -4,9 +4,11 @@ import { questionService } from '../../../services/questionService.js'
 import { syllabusService } from '../../../services/syllabusService.js'
 import { useToast } from '../../../components/Toast.jsx'
 
-export default function AIGenerateModal({ onClose, onSaved }) {
+// `initial` pre-fills the form, e.g. { subject, topic, syllabus_ids } when
+// opened from a syllabus topic that has no questions yet.
+export default function AIGenerateModal({ onClose, onSaved, initial }) {
   const { addToast } = useToast()
-  const [form, setForm] = useState({ subject: '', topic: '', difficulties: ['medium'], question_types: ['mcq'], count: 5, marks: 1, syllabus_ids: [] })
+  const [form, setForm] = useState(() => ({ subject: '', topic: '', difficulties: ['medium'], question_types: ['mcq'], count: 5, marks: 1, syllabus_ids: [], ...initial }))
   const [generated, setGenerated] = useState([])
   const [selectedIds, setSelectedIds] = useState(new Set())
   const [editingId, setEditingId] = useState(null)

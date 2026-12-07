@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
 import TeacherShell, { Icon } from '../../../components/TeacherShell.jsx'
+import CopyCode from '../../../components/CopyCode.jsx'
 import { classService } from '../../../services/classService.js'
 
-export default function TeacherClasses({ page, setPage, pageRef }) {
+export default function TeacherClasses({ page, setPage }) {
   const [classes, setClasses] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [form, setForm] = useState({ name: '', subject: '', description: '', semester: '', academic_year: '' })
   const [creating, setCreating] = useState(false)
@@ -12,11 +14,12 @@ export default function TeacherClasses({ page, setPage, pageRef }) {
 
   const fetchClasses = useCallback(async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const data = await classService.getTeacherClasses()
       setClasses(Array.isArray(data) ? data : [])
-    } catch {
-      setClasses([])
+    } catch (e) {
+      setLoadError(e.message || 'Your classes could not be loaded.')
     } finally {
       setLoading(false)
     }
@@ -38,16 +41,12 @@ export default function TeacherClasses({ page, setPage, pageRef }) {
     }
   }
 
-  const copyCode = (code) => {
-    navigator.clipboard.writeText(code)
-  }
-
   if (createdClass) {
     return (
       <TeacherShell page={page} setPage={setPage} title="Class Created">
         <div className="max-w-3xl mx-auto mt-xl text-center">
           <div className="card p-xl">
-            <div className="w-16 h-16 rounded-full bg-success-container text-success flex items-center justify-center mx-auto mb-md">
+            <div className="w-16 h-16 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center mx-auto mb-md">
               <Icon className="text-3xl">check_circle</Icon>
             </div>
             <h2 className="text-2xl font-bold text-primary mb-xs">Class Created Successfully</h2>
@@ -55,16 +54,14 @@ export default function TeacherClasses({ page, setPage, pageRef }) {
             <div className="bg-surface-container-low rounded-xl p-lg mb-lg">
               <p className="text-xs text-on-surface-variant uppercase tracking-wider mb-sm font-bold">Class Code</p>
               <p className="text-4xl font-extrabold text-primary tracking-[0.25em] mb-md">{createdClass.code}</p>
-              <button onClick={() => copyCode(createdClass.code)} className="btn-primary px-lg py-sm inline-flex items-center gap-xs">
-                <Icon className="text-sm">content_copy</Icon> Copy Code
-              </button>
+              <CopyCode code={createdClass.code} className="btn-primary px-lg py-sm" />
             </div>
             <p className="text-sm text-on-surface-variant mb-lg">Share this code with your students so they can join your class.</p>
             <div className="flex gap-md justify-center">
               <button onClick={() => { setCreatedClass(null); setShowCreate(false); setForm({ name: '', subject: '', description: '', semester: '', academic_year: '' }) }} className="px-lg py-sm border border-outline-variant rounded-lg text-sm font-bold text-on-surface-variant hover:bg-surface-container-high">
                 Create Another
               </button>
-              <button onClick={() => { setCreatedClass(null); setPage('manageClass'); pageRef.current = { manageClass: createdClass.id } }} className="btn-primary px-lg py-sm">
+              <button onClick={() => setPage('manageClass', createdClass.id)} className="btn-primary px-lg py-sm">
                 Go to Class
               </button>
             </div>
@@ -88,6 +85,8 @@ export default function TeacherClasses({ page, setPage, pageRef }) {
 
       {loading ? (
         <div className="text-center py-xl text-on-surface-variant">Loading classes...</div>
+      ) : loadError ? (
+        <div className="rounded-lg bg-error-container p-sm text-label-md text-error font-bold" role="alert">{loadError}</div>
       ) : classes.length === 0 ? (
         <div className="card p-xl text-center max-w-3xl mx-auto">
           <Icon className="text-6xl text-outline-variant mb-md">groups</Icon>
@@ -111,10 +110,10 @@ export default function TeacherClasses({ page, setPage, pageRef }) {
                 )}
                 <div className="flex gap-lg mb-md text-sm">
                   <span className="flex items-center gap-xs text-on-surface-variant">
-                    <Icon className="text-sm">people</Icon> {c.student_count} Students
+                    <Icon className="text-sm">people</Icon> {c.student_count} {c.student_count === 1 ? 'student' : 'students'}
                   </span>
                   <span className="flex items-center gap-xs text-on-surface-variant">
-                    <Icon className="text-sm">assignment</Icon> {c.exam_count} Exams
+                    <Icon className="text-sm">assignment</Icon> {c.exam_count} {c.exam_count === 1 ? 'exam' : 'exams'}
                   </span>
                 </div>
                 <div className="bg-surface-container-low rounded-lg p-md mb-md text-center">
@@ -123,10 +122,8 @@ export default function TeacherClasses({ page, setPage, pageRef }) {
                 </div>
               </div>
               <div className="flex gap-sm pt-md border-t border-outline-variant">
-                <button onClick={() => copyCode(c.code)} className="flex-1 px-md py-sm border border-outline-variant rounded-lg text-xs font-bold text-on-surface-variant hover:bg-surface-container-high flex items-center justify-center gap-xs">
-                  <Icon className="text-xs">content_copy</Icon> Copy Code
-                </button>
-                <button onClick={() => { pageRef.current = { manageClass: c.id }; setPage('manageClass') }} className="flex-1 btn-primary px-md py-sm text-xs">
+                <CopyCode code={c.code} className="flex-1 px-md py-sm border border-outline-variant rounded-lg text-xs font-bold text-on-surface-variant hover:bg-surface-container-high" />
+                <button onClick={() => setPage('manageClass', c.id)} className="flex-1 btn-primary px-md py-sm text-xs">
                   Manage Class
                 </button>
               </div>
@@ -140,25 +137,25 @@ export default function TeacherClasses({ page, setPage, pageRef }) {
           <div className="bg-surface rounded-2xl max-w-3xl w-full shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between p-lg border-b border-outline-variant">
               <h3 className="text-xl font-bold text-primary">Create Class</h3>
-              <button onClick={() => setShowCreate(false)} className="p-xs hover:bg-surface-container-high rounded-full"><Icon className="text-xl">close</Icon></button>
+              <button type="button" aria-label="Close" onClick={() => setShowCreate(false)} className="p-xs hover:bg-surface-container-high rounded-full"><Icon className="text-xl">close</Icon></button>
             </div>
             <form className="p-lg space-y-md" onSubmit={e => { e.preventDefault(); handleCreate() }}>
               <div>
                 <label className="block text-sm font-bold text-on-surface-variant mb-xs">Class Name *</label>
-                <input className="input" placeholder="e.g. Data Structures - SE A" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} required />
+                <input className="input" placeholder="e.g. Data Structures - SE A" maxLength={255} value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} required />
               </div>
               <div>
                 <label className="block text-sm font-bold text-on-surface-variant mb-xs">Subject *</label>
-                <input className="input" placeholder="e.g. Data Structures" value={form.subject} onChange={e => setForm(p => ({ ...p, subject: e.target.value }))} required />
+                <input className="input" placeholder="e.g. Data Structures" maxLength={255} value={form.subject} onChange={e => setForm(p => ({ ...p, subject: e.target.value }))} required />
               </div>
               <div className="grid grid-cols-2 gap-md">
                 <div>
                   <label className="block text-sm font-bold text-on-surface-variant mb-xs">Semester</label>
-                  <input className="input" placeholder="e.g. 3" value={form.semester} onChange={e => setForm(p => ({ ...p, semester: e.target.value }))} />
+                  <input className="input" placeholder="e.g. 3" maxLength={50} value={form.semester} onChange={e => setForm(p => ({ ...p, semester: e.target.value }))} />
                 </div>
                 <div>
                   <label className="block text-sm font-bold text-on-surface-variant mb-xs">Academic Year</label>
-                  <input className="input" placeholder="e.g. 2025-26" value={form.academic_year} onChange={e => setForm(p => ({ ...p, academic_year: e.target.value }))} />
+                  <input className="input" placeholder="e.g. 2025-26" maxLength={20} value={form.academic_year} onChange={e => setForm(p => ({ ...p, academic_year: e.target.value }))} />
                 </div>
               </div>
               <div>

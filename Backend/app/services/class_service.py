@@ -1,46 +1,46 @@
-import random
+import secrets
 import string
-from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.class_group import ClassGroup, ClassMember, ExamClass
-from app.models.exam import Exam, ExamAssignment
+from app.models.exam import Exam, ExamAssignment, ExamSession
 from app.models.user import User
-from app.schemas.class_ import ClassCreate, ClassUpdate
+from app.schemas.class_ import ClassCreate, ClassExam, ClassUpdate, StudentClassExam
+from app.services.exam_service import ExamService
 
-
-AMBIGUOUS = frozenset("O0I1")
-
-
-def _generate_code() -> str:
-    chars = [c for c in string.ascii_uppercase + string.digits if c not in AMBIGUOUS]
-    return "".join(random.choices(chars, k=6))
+# Without the characters people mix up when reading a code aloud.
+CODE_CHARS = [c for c in string.ascii_uppercase + string.digits if c not in "O0I1"]
 
 
 def _unique_code(db: Session) -> str:
     for _ in range(100):
-        code = _generate_code()
-        exists = db.query(ClassGroup).filter(ClassGroup.code == code, ClassGroup.status == "active").first()
-        if not exists:
+        code = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
+        if not db.query(ClassGroup.id).filter(ClassGroup.code == code).first():
             return code
     raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to generate unique class code")
+
+
+def _progress(db: Session, exam_id: int, student_ids: list[int]) -> dict[int, str]:
+    """How far each of these students is with the exam. Students who do not
+    have the exam are left out."""
+    rows = db.query(ExamAssignment).filter(
+        ExamAssignment.exam_id == exam_id, ExamAssignment.student_id.in_(student_ids)).all()
+    opened = {aid for (aid,) in db.query(ExamSession.assignment_id).filter(
+        ExamSession.exam_id == exam_id, ExamSession.student_id.in_(student_ids)).all()}
+    return {
+        a.student_id: "submitted" if a.status in ("submitted", "reviewed") else "in_progress" if a.id in opened else "not_started"
+        for a in rows
+    }
 
 
 class ClassService:
 
     @staticmethod
     def create_class(db: Session, data: ClassCreate, teacher: User) -> ClassGroup:
-        cls = ClassGroup(
-            name=data.name,
-            code=_unique_code(db),
-            subject=data.subject,
-            teacher_id=teacher.id,
-            semester=data.semester,
-            academic_year=data.academic_year,
-            description=data.description,
-        )
+        cls = ClassGroup(**data.model_dump(), code=_unique_code(db), teacher_id=teacher.id)
         db.add(cls)
         db.commit()
         db.refresh(cls)
@@ -57,7 +57,7 @@ class ClassService:
 
     @staticmethod
     def get_class_by_id(db: Session, class_id: int, teacher: User) -> ClassGroup:
-        cls = db.query(ClassGroup).filter(ClassGroup.id == class_id).first()
+        cls = db.get(ClassGroup, class_id)
         if not cls:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found")
         if cls.teacher_id != teacher.id and teacher.role != "admin":
@@ -65,23 +65,16 @@ class ClassService:
         return cls
 
     @staticmethod
-    def get_class_detail(db: Session, class_id: int, teacher: User) -> ClassGroup:
-        return ClassService.get_class_by_id(db, class_id, teacher)
-
-    @staticmethod
     def update_class(db: Session, class_id: int, data: ClassUpdate, teacher: User) -> ClassGroup:
         cls = ClassService.get_class_by_id(db, class_id, teacher)
-        update_data = data.model_dump(exclude_unset=True)
-        for key, value in update_data.items():
+        for key, value in data.model_dump(exclude_unset=True).items():
             setattr(cls, key, value)
-        cls.updated_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(cls)
         return cls
 
     @staticmethod
-    def get_class_members(db: Session, class_id: int, teacher: User) -> list[ClassMember]:
-        ClassService.get_class_by_id(db, class_id, teacher)
+    def _members(db: Session, class_id: int) -> list[ClassMember]:
         return (
             db.query(ClassMember)
             .filter(ClassMember.class_id == class_id, ClassMember.status == "active")
@@ -90,17 +83,15 @@ class ClassService:
         )
 
     @staticmethod
+    def get_class_members(db: Session, class_id: int, teacher: User) -> list[ClassMember]:
+        ClassService.get_class_by_id(db, class_id, teacher)
+        return ClassService._members(db, class_id)
+
+    @staticmethod
     def remove_student(db: Session, class_id: int, student_id: int, teacher: User) -> None:
-        cls = ClassService.get_class_by_id(db, class_id, teacher)
-        member = (
-            db.query(ClassMember)
-            .filter(
-                ClassMember.class_id == class_id,
-                ClassMember.student_id == student_id,
-                ClassMember.status == "active",
-            )
-            .first()
-        )
+        """Exams they already have stay theirs."""
+        ClassService.get_class_by_id(db, class_id, teacher)
+        member = db.query(ClassMember).filter_by(class_id=class_id, student_id=student_id, status="active").first()
         if not member:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found in this class")
         member.status = "removed"
@@ -109,281 +100,116 @@ class ClassService:
     @staticmethod
     def regenerate_code(db: Session, class_id: int, teacher: User) -> str:
         cls = ClassService.get_class_by_id(db, class_id, teacher)
-        new_code = _unique_code(db)
-        cls.code = new_code
+        cls.code = _unique_code(db)
         db.commit()
-        db.refresh(cls)
         return cls.code
 
     @staticmethod
-    def assign_exam_to_classes(db: Session, exam_id: int, class_ids: list[int], assign_to_future_members: bool, teacher: User) -> int:
-        exam = db.query(Exam).filter(Exam.id == exam_id).first()
-        if not exam:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam not found")
-        if exam.teacher_id != teacher.id and teacher.role != "admin":
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
-        if exam.status in ("draft", "completed", "cancelled"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot assign students to a {exam.status} exam",
-            )
-
-        total_assigned = 0
-        for class_id in class_ids:
-            cls = db.query(ClassGroup).filter(ClassGroup.id == class_id).first()
-            if not cls or cls.teacher_id != teacher.id:
-                continue
-
-            existing_link = (
-                db.query(ExamClass)
-                .filter(ExamClass.exam_id == exam_id, ExamClass.class_id == class_id)
-                .first()
-            )
-            if existing_link:
-                continue
-
-            link = ExamClass(
-                exam_id=exam_id,
-                class_id=class_id,
-                assign_to_future_members=assign_to_future_members,
-            )
-            db.add(link)
-
-            members = (
-                db.query(ClassMember)
-                .filter(ClassMember.class_id == class_id, ClassMember.status == "active")
-                .all()
-            )
-            existing_assigned = {
-                a.student_id
-                for a in db.query(ExamAssignment)
-                .filter(
-                    ExamAssignment.exam_id == exam_id,
-                    ExamAssignment.student_id.in_([m.student_id for m in members]),
-                )
-                .all()
-            }
-
-            for member in members:
-                if member.student_id not in existing_assigned:
-                    assignment = ExamAssignment(
-                        exam_id=exam_id,
-                        student_id=member.student_id,
-                        assigned_by=teacher.id,
-                    )
-                    db.add(assignment)
-                    total_assigned += 1
-
-        db.commit()
-        return total_assigned
-
-    @staticmethod
-    def get_class_assigned_exams(db: Session, class_id: int, teacher: User) -> list[dict]:
+    def assign_exam(db: Session, class_id: int, exam_id: int, assign_to_future_members: bool, teacher: User) -> int:
+        """Give the exam to everyone in the class who does not have it yet, so
+        doing it again catches up students who joined later. The members chose
+        to join, so they need not be from the teacher's institution."""
         ClassService.get_class_by_id(db, class_id, teacher)
-        links = (
-            db.query(ExamClass)
-            .filter(ExamClass.class_id == class_id)
-            .order_by(ExamClass.assigned_at.desc())
-            .all()
-        )
+        exam = ExamService.get_by_id(db, exam_id, teacher)
+        members = [m.student_id for m in ClassService._members(db, class_id)]
+        added = ExamService.add_assignments(db, exam, members, teacher.id)
+        link = db.query(ExamClass).filter_by(exam_id=exam_id, class_id=class_id).first()
+        if not link:
+            link = ExamClass(exam_id=exam_id, class_id=class_id)
+            db.add(link)
+        link.assign_to_future_members = assign_to_future_members
+        db.commit()
+        return len(added)
+
+    @staticmethod
+    def get_class_exams(db: Session, class_id: int, teacher: User) -> list[ClassExam]:
+        ClassService.get_class_by_id(db, class_id, teacher)
+        members = [m.student_id for m in ClassService._members(db, class_id)]
+        links = db.query(ExamClass).filter(ExamClass.class_id == class_id).order_by(ExamClass.assigned_at.desc()).all()
         results = []
         for link in links:
-            exam = link.exam
-            if not exam:
-                continue
-            total = (
-                db.query(ExamAssignment)
-                .filter(ExamAssignment.exam_id == exam.id)
-                .count()
-            )
-            completed = (
-                db.query(ExamAssignment)
-                .filter(
-                    ExamAssignment.exam_id == exam.id,
-                    ExamAssignment.status.in_(["submitted", "reviewed"]),
-                )
-                .count()
-            )
-            in_progress = (
-                db.query(ExamAssignment)
-                .filter(
-                    ExamAssignment.exam_id == exam.id,
-                    ExamAssignment.status == "started",
-                )
-                .count()
-            )
-            not_started = total - completed - in_progress
-            results.append({
-                "exam_id": exam.id,
-                "exam_title": exam.title,
-                "subject": exam.subject,
-                "status": exam.status,
-                "total_students": total,
-                "completed": completed,
-                "in_progress": in_progress,
-                "not_started": not_started,
-            })
+            states = list(_progress(db, link.exam_id, members).values())
+            results.append(ClassExam(
+                exam_id=link.exam_id, exam_title=link.exam.title, subject=link.exam.subject, status=link.exam.status,
+                assign_to_future_members=bool(link.assign_to_future_members),
+                class_size=len(members), total_students=len(states), completed=states.count("submitted"),
+                in_progress=states.count("in_progress"), not_started=states.count("not_started"),
+            ))
         return results
 
     @staticmethod
-    def get_exam_assigned_classes(db: Session, exam_id: int, teacher: User) -> list[dict]:
-        links = (
-            db.query(ExamClass)
-            .filter(ExamClass.exam_id == exam_id)
-            .all()
-        )
-        results = []
-        for link in links:
-            cls = link.class_group
-            if not cls:
-                continue
-            member_count = (
-                db.query(ClassMember)
-                .filter(ClassMember.class_id == cls.id, ClassMember.status == "active")
-                .count()
-            )
-            results.append({
-                "class_id": cls.id,
-                "class_name": cls.name,
-                "subject": cls.subject,
-                "student_count": member_count,
-            })
-        return results
-
-    @staticmethod
-    def join_class(db: Session, code: str, student: User) -> ClassGroup:
-        code = code.strip().upper()
+    def join_class(db: Session, code: str, student: User) -> tuple[ClassGroup, list[str]]:
+        """Join, and get the exams meant for later members too. Also returns the
+        titles of those exams the student cannot have because of a clash."""
         cls = db.query(ClassGroup).filter(ClassGroup.code == code).first()
         if not cls:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found. Please check the code.")
         if cls.status != "active":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This class is no longer accepting students.")
 
-        existing = (
-            db.query(ClassMember)
-            .filter(
-                ClassMember.class_id == cls.id,
-                ClassMember.student_id == student.id,
-                ClassMember.status == "active",
-            )
-            .first()
-        )
-        if existing:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this class.")
+        already = HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this class.")
+        member = db.query(ClassMember).filter_by(class_id=cls.id, student_id=student.id).first()
+        if member and member.status == "active":
+            raise already
+        if member:
+            member.status = "active"
+        else:
+            db.add(ClassMember(class_id=cls.id, student_id=student.id))
+        try:
+            db.flush()
+        except IntegrityError:  # the button was pressed twice
+            db.rollback()
+            raise already
 
-        existing_removed = (
-            db.query(ClassMember)
-            .filter(
-                ClassMember.class_id == cls.id,
-                ClassMember.student_id == student.id,
-                ClassMember.status == "removed",
-            )
-            .first()
+        exams = (
+            db.query(Exam).join(ExamClass, ExamClass.exam_id == Exam.id)
+            .filter(ExamClass.class_id == cls.id, ExamClass.assign_to_future_members.is_(True),
+                    Exam.status.in_(["scheduled", "active"]))
+            .order_by(Exam.start_time).all()
         )
-        if existing_removed:
-            existing_removed.status = "active"
-            db.commit()
-            db.refresh(cls)
-            return cls
-
-        member = ClassMember(class_id=cls.id, student_id=student.id)
-        db.add(member)
-
-        future_links = (
-            db.query(ExamClass)
-            .filter(ExamClass.class_id == cls.id, ExamClass.assign_to_future_members == True)
-            .all()
-        )
-        for link in future_links:
-            exam = link.exam
-            if not exam or exam.status in ("completed", "cancelled"):
+        clashing = []
+        for exam in exams:
+            has_it = db.query(ExamAssignment.id).filter_by(exam_id=exam.id, student_id=student.id).first()
+            if has_it:
                 continue
-            existing_a = (
-                db.query(ExamAssignment)
-                .filter(
-                    ExamAssignment.exam_id == link.exam_id,
-                    ExamAssignment.student_id == student.id,
-                )
-                .first()
-            )
-            if not existing_a:
-                assignment = ExamAssignment(
-                    exam_id=link.exam_id,
-                    student_id=student.id,
-                    assigned_by=cls.teacher_id,
-                )
-                db.add(assignment)
-
+            if ExamService.clashing_students(db, exam, [student.id]):
+                clashing.append(exam.title)
+            else:
+                ExamService.add_assignments(db, exam, [student.id], cls.teacher_id)
         db.commit()
-        db.refresh(cls)
-        return cls
+        return cls, clashing
 
     @staticmethod
     def get_student_classes(db: Session, student: User) -> list[ClassGroup]:
-        member_class_ids = (
-            db.query(ClassMember.class_id)
-            .filter(ClassMember.student_id == student.id, ClassMember.status == "active")
-            .subquery()
-        )
         return (
-            db.query(ClassGroup)
-            .filter(
-                ClassGroup.id.in_(member_class_ids),
-                ClassGroup.status == "active",
-            )
+            db.query(ClassGroup).join(ClassMember, ClassMember.class_id == ClassGroup.id)
+            .filter(ClassMember.student_id == student.id, ClassMember.status == "active", ClassGroup.status == "active")
             .order_by(ClassGroup.created_at.desc())
             .all()
         )
 
     @staticmethod
-    def get_student_class_detail(db: Session, class_id: int, student: User) -> ClassGroup:
-        member = (
-            db.query(ClassMember)
-            .filter(
-                ClassMember.class_id == class_id,
-                ClassMember.student_id == student.id,
-                ClassMember.status == "active",
-            )
-            .first()
-        )
-        if not member:
+    def get_student_class(db: Session, class_id: int, student: User) -> ClassGroup:
+        cls = next((c for c in ClassService.get_student_classes(db, student) if c.id == class_id), None)
+        if not cls:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found or you are not a member")
-        cls = db.query(ClassGroup).filter(ClassGroup.id == class_id).first()
-        if not cls or cls.status != "active":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found")
         return cls
 
     @staticmethod
-    def get_student_class_exams(db: Session, class_id: int, student: User) -> list[dict]:
-        ClassService.get_student_class_detail(db, class_id, student)
-        links = (
-            db.query(ExamClass)
-            .filter(ExamClass.class_id == class_id)
-            .all()
+    def get_student_class_exams(db: Session, class_id: int, student: User) -> list[StudentClassExam]:
+        """This class's exams that the student has."""
+        ClassService.get_student_class(db, class_id, student)
+        exams = (
+            db.query(Exam).join(ExamClass, ExamClass.exam_id == Exam.id)
+            .filter(ExamClass.class_id == class_id).order_by(Exam.start_time.desc()).all()
         )
         results = []
-        for link in links:
-            exam = link.exam
-            if not exam:
-                continue
-            assignment = (
-                db.query(ExamAssignment)
-                .filter(
-                    ExamAssignment.exam_id == exam.id,
-                    ExamAssignment.student_id == student.id,
-                )
-                .first()
-            )
-            results.append({
-                "exam_id": exam.id,
-                "exam_title": exam.title,
-                "subject": exam.subject,
-                "status": exam.status,
-                "duration_minutes": exam.duration_minutes,
-                "total_marks": exam.total_marks,
-                "start_time": exam.start_time,
-                "end_time": exam.end_time,
-                "assignment_status": assignment.status if assignment else None,
-                "assigned_at": assignment.assigned_at if assignment else None,
-            })
+        for exam in exams:
+            progress = _progress(db, exam.id, [student.id]).get(student.id)
+            if progress:
+                results.append(StudentClassExam(
+                    exam_id=exam.id, exam_title=exam.title, subject=exam.subject, status=exam.status,
+                    duration_minutes=exam.duration_minutes, total_marks=exam.total_marks,
+                    start_time=exam.start_time, end_time=exam.end_time, progress=progress,
+                ))
         return results

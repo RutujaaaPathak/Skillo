@@ -26,10 +26,5 @@ export const classService = {
   assignExamToClass: (classId, examId, assignToFutureMembers = false) =>
     api.post(`/classes/${classId}/assign-exam?exam_id=${examId}&assign_to_future_members=${assignToFutureMembers}`),
 
-  assignExamToClasses: (examId, classIds, assignToFutureMembers = false) =>
-    api.post(`/classes/assign-exam?exam_id=${examId}`, { class_ids: classIds, assign_to_future_members: assignToFutureMembers }),
-
   getClassExams: (classId) => api.get(`/classes/${classId}/exams`),
-
-  getExamClasses: (examId) => api.get(`/classes/exam/${examId}/classes`),
 };

@@ -7,7 +7,7 @@ export const authService = {
   getProfile: () => api.get('/auth/me'),
   forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
   resetPassword: (token, password) => api.post('/auth/reset-password', { token, password }),
-  verifyEmail: (otp) => api.post('/auth/verify-email', { otp }),
+  verifyEmail: (email, otp) => api.post('/auth/verify-email', { email, otp }),
   resendVerification: (email) => api.post('/auth/resend-verification', { email }),
   getLoginHistory: () => api.get('/auth/login-history'),
   getSessions: () => api.get('/auth/sessions'),
@@ -35,13 +35,20 @@ export const authService = {
   oauthLogin: (provider, idToken, role = 'student') => api.post('/auth/oauth', { provider, id_token: idToken, role }),
   deleteAccount: (password) => api.delete('/auth/me', { body: JSON.stringify({ password }) }),
   exportData: () => api.get('/auth/me/export'),
-  adminListUsers: (params) => api.get('/admin/users', { params: new URLSearchParams(params || {}) }),
+  adminListUsers: (params = {}) => {
+    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null));
+    return api.get(`/admin/users?${query}`);
+  },
+  adminResetLink: (userId, byEmail) => api.post(`/admin/users/${userId}/reset-link`, { by_email: byEmail }),
   adminUpdateUser: (userId, data) => api.patch(`/admin/users/${userId}`, data),
-  adminBulkInvite: (file, role = 'student') => {
+  adminCheckInvites: (file, role, institutionId) => {
     const formData = new FormData();
     formData.append('file', file);
-    return api.post('/admin/bulk-invite', formData);
+    formData.append('role', role);
+    if (institutionId) formData.append('institution_id', institutionId);
+    return api.post('/admin/invites/check', formData);
   },
+  adminSendInvites: (people, byEmail) => api.post('/admin/invites', { people, by_email: byEmail }),
   webauthnRegisterBegin: () => api.post('/auth/webauthn/register/begin'),
   webauthnRegisterComplete: (credential, challenge) => api.post('/auth/webauthn/register/complete', { credential, challenge }),
   webauthnAuthenticateBegin: () => api.post('/auth/webauthn/authenticate/begin'),

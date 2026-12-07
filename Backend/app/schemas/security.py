@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class FingerprintVerifyRequest(BaseModel):
@@ -21,10 +21,11 @@ class CheckResult(BaseModel):
 
 
 class SecurityReportRequest(BaseModel):
+    exam_id: int | None = None
     session_token: str | None = None
     overall_score: int
     risk_level: str
-    results: list[CheckResult]
+    results: list[CheckResult] = Field(max_length=20)
     client_timestamp: datetime | None = None
 
 
@@ -32,3 +33,4 @@ class SecurityReportResponse(BaseModel):
     id: int
     status: str
     message: str
+    passed: bool = False

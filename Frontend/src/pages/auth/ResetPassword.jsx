@@ -14,6 +14,9 @@ const PASSWORD_RULES = [
 export default function ResetPassword() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');
+  // Someone the school invited, choosing their first password.
+  const welcome = searchParams.get('welcome');
+  const signIn = welcome === 'teacher' ? '/teacher/auth/login' : '/';
   const navigate = useNavigate();
 
   const [password, setPassword] = useState('');
@@ -46,7 +49,7 @@ export default function ResetPassword() {
       await authService.resetPassword(token, password);
       setDone(true);
     } catch (err) {
-      setError(err.message);
+      setError(welcome && err.status === 400 ? 'This link was already used or is too old. If you already chose a password, sign in. Otherwise ask your school for a new link.' : err.message);
     } finally {
       setLoading(false);
     }
@@ -116,8 +119,8 @@ export default function ResetPassword() {
               </div>
               <div className="relative z-10 max-w-[32rem]">
                 <span className="px-sm py-xs bg-tertiary text-on-tertiary rounded-full text-label-sm uppercase tracking-wider font-bold">Success</span>
-                <h2 className="text-display font-display text-on-primary mt-sm mb-md">Password Reset Complete</h2>
-                <p className="text-body-lg text-on-primary-container opacity-90 leading-relaxed mb-lg">Your password has been updated successfully. You can now sign in with your new credentials.</p>
+                <h2 className="text-display font-display text-on-primary mt-sm mb-md">{welcome ? 'Welcome to Skillo' : 'Password Reset Complete'}</h2>
+                <p className="text-body-lg text-on-primary-container opacity-90 leading-relaxed mb-lg">{welcome ? 'Your account is ready. Sign in with your email address and the password you chose.' : 'Your password has been updated successfully. You can now sign in with your new credentials.'}</p>
                 <div className="flex items-center gap-md border border-on-primary-container/20 rounded-xl p-md bg-primary-container/50 backdrop-blur-sm">
                   <Icon name="check_circle" className="text-tertiary text-3xl" />
                   <div className="text-on-primary">
@@ -133,9 +136,9 @@ export default function ResetPassword() {
                   <div className="w-16 h-16 bg-tertiary rounded-full flex items-center justify-center mb-md">
                     <Icon name="check_circle" className="text-on-tertiary text-3xl" />
                   </div>
-                  <h3 className="text-headline-lg font-bold text-primary mb-xs">Password Reset</h3>
-                  <p className="text-body-md text-on-surface-variant mb-lg">Your password has been reset successfully.</p>
-                  <button onClick={() => navigate('/')}
+                  <h3 className="text-headline-lg font-bold text-primary mb-xs">{welcome ? 'Your account is ready' : 'Password Reset'}</h3>
+                  <p className="text-body-md text-on-surface-variant mb-lg">{welcome ? 'Sign in with your email address and the password you chose.' : 'Your password has been reset successfully.'}</p>
+                  <button onClick={() => navigate(signIn)}
                     className="w-full py-3 bg-primary text-on-primary font-bold rounded-lg hover:opacity-90">
                     Sign In
                   </button>
@@ -159,9 +162,9 @@ export default function ResetPassword() {
               <div className="absolute -bottom-1/4 -right-1/4 w-full h-full rounded-full bg-primary-fixed-dim blur-[120px]" />
             </div>
             <div className="relative z-10 max-w-[32rem]">
-              <span className="px-sm py-xs bg-secondary-container text-on-secondary-container rounded-full text-label-sm uppercase tracking-wider font-bold">Secure Recovery</span>
-              <h2 className="text-display font-display text-on-primary mt-sm mb-md">Create a New Password</h2>
-              <p className="text-body-lg text-on-primary-container opacity-90 leading-relaxed mb-lg">Your new password must be strong and unique. We recommend a combination of letters, numbers, and symbols.</p>
+              <span className="px-sm py-xs bg-secondary-container text-on-secondary-container rounded-full text-label-sm uppercase tracking-wider font-bold">{welcome ? 'Welcome' : 'Secure Recovery'}</span>
+              <h2 className="text-display font-display text-on-primary mt-sm mb-md">{welcome ? 'Welcome to Skillo' : 'Create a New Password'}</h2>
+              <p className="text-body-lg text-on-primary-container opacity-90 leading-relaxed mb-lg">Your {welcome ? '' : 'new '}password must be strong and unique. We recommend a combination of letters, numbers, and symbols.</p>
               <div className="flex items-center gap-md border border-on-primary-container/20 rounded-xl p-md bg-primary-container/50 backdrop-blur-sm">
                 <Icon name="lock_reset" className="text-secondary text-3xl" />
                 <div className="text-on-primary">
@@ -175,8 +178,8 @@ export default function ResetPassword() {
           <section className="w-full md:w-1/2 lg:w-2/5 bg-surface flex items-center justify-center p-gutter overflow-y-auto">
             <div className="w-full max-w-[28rem]">
               <div className="mb-lg text-center md:text-left">
-                <h3 className="text-headline-lg text-primary mb-xs">Reset Password</h3>
-                <p className="text-body-md text-on-surface-variant">Enter your new password below.</p>
+                <h3 className="text-headline-lg text-primary mb-xs">{welcome ? 'Choose your password' : 'Reset Password'}</h3>
+                <p className="text-body-md text-on-surface-variant">{welcome ? 'Your school made an account for you. Choose a password to start using it.' : 'Enter your new password below.'}</p>
               </div>
 
               {error && (
@@ -185,7 +188,7 @@ export default function ResetPassword() {
 
               <form onSubmit={handleSubmit} className="space-y-md">
                 <div className="space-y-xs">
-                  <label className="text-label-md font-bold text-on-surface-variant">New Password</label>
+                  <label className="text-label-md font-bold text-on-surface-variant">{welcome ? 'Password' : 'New Password'}</label>
                   <div className="relative">
                     <Icon name="lock" className="absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
                     <input className="w-full pl-12 pr-4 h-12 bg-surface-container-low border border-outline-variant rounded-lg focus-ring text-body-md"
@@ -213,12 +216,12 @@ export default function ResetPassword() {
                 </div>
                 <button type="submit" disabled={loading}
                   className="w-full h-12 bg-primary text-on-primary font-bold rounded-lg hover:opacity-90 flex items-center justify-center gap-xs disabled:opacity-50">
-                  {loading ? 'Resetting...' : <>Reset Password <Icon name="arrow_forward" /></>}
+                  {loading ? 'Saving...' : <>{welcome ? 'Save password' : 'Reset Password'} <Icon name="arrow_forward" /></>}
                 </button>
               </form>
 
               <p className="mt-md text-center text-label-md text-on-surface-variant">
-                Remember your password? <Link to="/" className="font-bold text-secondary hover:underline">Sign in</Link>
+                {welcome ? 'Already chose one?' : 'Remember your password?'} <Link to={signIn} className="font-bold text-secondary hover:underline">Sign in</Link>
               </p>
             </div>
           </section>

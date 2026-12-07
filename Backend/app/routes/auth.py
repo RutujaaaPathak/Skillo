@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, get_signed_in_user
 from app.core.rate_limiter import limiter
 from app.core.security import compute_token_hash
 from app.database import get_db
@@ -86,7 +86,9 @@ def login(
 ):
     ip, ua = _get_client_info(request)
     result = AuthService.login(db, body, ip_address=ip, user_agent=ua)
-    _set_refresh_cookie(response, result["refresh_token"])
+    # With 2FA on there is no session yet, only the code step.
+    if not result.get("requires_2fa"):
+        _set_refresh_cookie(response, result["refresh_token"])
     return result
 
 
@@ -158,7 +160,7 @@ def verify_email(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    return AuthService.verify_email(db, body.otp)
+    return AuthService.verify_email(db, body.email, body.otp)
 
 
 @router.post("/resend-verification", response_model=ForgotPasswordResponse)
@@ -172,7 +174,7 @@ def resend_verification(
 
 
 @router.get("/me", response_model=UserResponse)
-def me(current_user: User = Depends(get_current_user)):
+def me(current_user: User = Depends(get_signed_in_user)):
     return current_user
 
 

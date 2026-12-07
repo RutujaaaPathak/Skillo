@@ -1,6 +1,8 @@
 from app.models.user import User
 from app.models.question import Question
 from app.models.exam import Exam, ExamAssignment, ExamQuestion, ExamSession, StudentAnswer
+from app.models.class_group import ClassGroup, ClassMember, ExamClass
+from app.models.exam_rules import ExamRules
 from app.models.device import Device
 from app.models.proctor_event import ProctorEvent
 from app.models.risk_report import ProctorRiskReport
@@ -18,14 +20,18 @@ from app.models.institution import Institution
 from app.models.department import Department
 from app.models.question_version import QuestionVersion
 from app.models.syllabus import Syllabus
-from app.models.class_group import ClassGroup, ClassMember, ExamClass
-from app.models.evaluation import AnswerEvaluation, ExamEvaluationStatus
+from app.models.pre_exam_check import PreExamCheck
+from app.models.blueprint import ExamBlueprint
+from app.models.exam_message import ExamMessage
+from app.models.practice import PracticeQuiz
+from app.models.webauthn_credential import WebAuthnCredential
 
 __all__ = [
     "User",
     "Question",
     "Exam",
     "ExamAssignment",
+    "ExamRules",
     "ExamQuestion",
     "ExamSession",
     "StudentAnswer",
@@ -46,9 +52,12 @@ __all__ = [
     "Department",
     "QuestionVersion",
     "Syllabus",
+    "PreExamCheck",
+    "ExamBlueprint",
+    "ExamMessage",
+    "PracticeQuiz",
+    "WebAuthnCredential",
     "ClassGroup",
     "ClassMember",
     "ExamClass",
-    "AnswerEvaluation",
-    "ExamEvaluationStatus",
 ]

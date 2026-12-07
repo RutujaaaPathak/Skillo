@@ -1,11 +1,22 @@
 from datetime import datetime, timezone
 
 # pyrefly: ignore [missing-import]
-from pydantic import BaseModel, field_serializer, field_validator, model_validator
+from pydantic import BaseModel, Field, field_serializer, field_validator, model_validator
 
 
 VALID_STATUSES = frozenset({"draft", "scheduled", "active", "completed", "cancelled"})
 ASSIGNMENT_STATUSES = frozenset({"assigned", "started", "submitted", "reviewed"})
+
+
+class ExamRulesBody(BaseModel):
+    """The rules a new exam starts with. The teacher can change them per exam."""
+    camera_required: bool = True
+    microphone_required: bool = True
+    fullscreen_required: bool = True
+    tab_switch_limit: int = Field(3, ge=0, le=100)  # 0: no limit
+    pass_percent: int = Field(40, ge=1, le=100)
+
+    model_config = {"from_attributes": True}
 
 
 class ExamCreate(BaseModel):
@@ -188,6 +199,7 @@ class ExamResponse(BaseModel):
     exam_type: str | None = "exam"
     difficulty_level: str | None = "medium"
     passing_marks: int | None = None
+    pass_percent: int = 40
     timezone: str = "UTC"
     cancellation_reason: str | None = None
     original_start_time: datetime | None = None
@@ -369,6 +381,14 @@ class OfflinePackageResponse(BaseModel):
     assignment_id: int
     session_token: str
     downloaded_at: datetime
+    # Seconds left for this student, computed on the server so a page
+    # refresh cannot reset the countdown.
+    time_remaining_seconds: int | None = None
+    # Proctor event types the server records for this exam; the client only
+    # raises warnings for these, so both sides apply the same rules.
+    enabled_event_types: list[str] | None = None
+    # Whether webcam frames are sent to the vision AI for this deployment.
+    vision_proctoring_enabled: bool = False
 
 
 # ── Answer Sync Schemas ──
@@ -419,8 +439,19 @@ class StudentAnswerResponse(BaseModel):
     sync_status: str
     local_saved_at: datetime | None = None
     synced_at: datetime | None = None
+    teacher_marks: float | None = None
+    teacher_comment: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class AnswerFeedback(BaseModel):
+    """A written answer the teacher marked or commented on."""
+    question_number: int
+    question_text: str
+    max_marks: float
+    teacher_marks: float | None = None
+    teacher_comment: str | None = None
 
 
 class MySubmissionResponse(BaseModel):
@@ -435,6 +466,13 @@ class MySubmissionResponse(BaseModel):
     score_percentage: float | None = None
     correct_count: int | None = None
     integrity_percentage: float | None = None
+    # Written answers the auto-grader marked for the teacher to check.
+    pending_review_count: int = 0
+    earned_marks: float | None = None
+    total_marks: float | None = None
+    feedback: list[AnswerFeedback] = []
+    # none | answers | full: what GET .../review will show.
+    answer_review: str = "none"
 
 
 # ── Voice Verification ──

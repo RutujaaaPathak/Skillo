@@ -10,6 +10,15 @@ export const syllabusService = {
   create: (data) => api.post('/syllabus', data),
   bulkCreate: (entries) => api.post('/syllabus/bulk', entries),
   update: (id, data) => api.put(`/syllabus/${id}`, data),
-  toggleComplete: (id) => api.patch(`/syllabus/${id}/toggle-complete`),
   delete: (id) => api.delete(`/syllabus/${id}`),
+  // A whole syllabus at once: read it (nothing saved), then save the checked topics.
+  previewImport: ({ subject, text, file }) => {
+    const body = new FormData();
+    body.append('subject', subject || '');
+    body.append('text', text || '');
+    if (file) body.append('file', file);
+    return api.post('/syllabus/import/preview', body);
+  },
+  importTopics: (subject, entries) => api.post('/syllabus/import', { subject, entries }),
+  coverage: (subject) => api.get(`/syllabus/coverage${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`),
 };

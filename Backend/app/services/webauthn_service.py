@@ -166,7 +166,7 @@ def list_credentials(db: Session, user: User) -> list[dict]:
     creds = db.query(WebAuthnCredential).filter(
         WebAuthnCredential.user_id == user.id,
         WebAuthnCredential.is_enabled == True,
-    ).all()
+    ).order_by(WebAuthnCredential.id).all()
 
     return [
         {

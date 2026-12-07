@@ -10,7 +10,7 @@ export default function AnalyticsDashboard() {
 
   if (loading && !analytics) {
     return (
-      <AdminLayout title="Global Platform Health" subtitle="Live monitoring of EduSecure infrastructure and proctoring throughput." searchPlaceholder="Search analytics...">
+      <AdminLayout title="Global Platform Health" subtitle="Live monitoring of Skillo infrastructure and proctoring throughput.">
         <div className="flex items-center justify-center min-h-[60vh]">
           <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
         </div>
@@ -20,7 +20,7 @@ export default function AnalyticsDashboard() {
 
   if (error && !analytics) {
     return (
-      <AdminLayout title="Global Platform Health" subtitle="Live monitoring of EduSecure infrastructure and proctoring throughput." searchPlaceholder="Search analytics...">
+      <AdminLayout title="Global Platform Health" subtitle="Live monitoring of Skillo infrastructure and proctoring throughput.">
         <div className="rounded-xl border border-error bg-error-container p-md text-error font-bold">
           Failed to load analytics: {error}
         </div>
@@ -40,7 +40,7 @@ export default function AnalyticsDashboard() {
   const events = d.events || [];
 
   return (
-    <AdminLayout title="Global Platform Health" subtitle="Live monitoring of EduSecure infrastructure and proctoring throughput." searchPlaceholder="Search analytics...">
+    <AdminLayout title="Global Platform Health" subtitle="Live monitoring of Skillo infrastructure and proctoring throughput.">
       <div className="mb-md flex justify-end">
         <div className="rounded-lg bg-surface-container-high p-1">
           {['24 Hours','7 Days','30 Days'].map(r => (
