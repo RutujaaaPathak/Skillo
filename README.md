@@ -1,200 +1,246 @@
+<div align="center">
+
 # Skillo
 
-### AI-Powered Intelligent Assessment & Academic Integrity Platform
+**An online exam platform with live proctoring, marking and reports**
+
+![React](https://img.shields.io/badge/React-19-031636?logo=react)
+![FastAPI](https://img.shields.io/badge/FastAPI-Python_3.12-031636?logo=fastapi)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-031636?logo=postgresql)
+![Docker](https://img.shields.io/badge/Docker-Compose-031636?logo=docker)
 
 [![Watch the Skillo launch video](docs/skillo-launch.jpg)](docs/skillo-launch.mp4)
 
-<p align="center"><em>▶ Click the image to watch the 20-second launch video</em></p>
+<em>▶ Click the image for the 20-second launch video</em>
 
-Skillo is a next-generation examination and assessment platform designed to ensure secure, fair, and adaptive evaluations in the age of Artificial Intelligence.
+[Features](#features) · [Quick start](#quick-start) · [Development](#development) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Team](#team)
 
-Traditional online examination systems struggle to detect modern cheating methods such as AI-generated answers, second-device usage, and answer replication. Skillo addresses these challenges through AI-powered proctoring, behavioral analytics, adaptive testing, voice-based understanding verification, and real-time paper generation.
-
-Rather than simply evaluating answers, Skillo focuses on assessing genuine understanding, skills, and academic integrity.
+</div>
 
 ---
 
-## Problem Statement
+## About
 
-The rise of AI tools has transformed education, but it has also introduced new challenges in maintaining examination integrity.
+Online exams are easy to run and hard to trust. Skillo helps colleges do both: teachers build a paper from their syllabus, watch the exam live, mark the answers and publish the results in one place. Students get a security check before the exam, a clear exam screen and practice questions afterwards.
 
-Current examination platforms can detect tab switching and basic suspicious behavior, but they often fail to identify:
+Skillo runs on your own server. By default, the face and phone detection works inside the student's browser, and live video goes to the teacher, not to an outside company.
 
-* AI-assisted cheating
-* Second-device usage
-* Memorized or copied responses
-* Lack of conceptual understanding
-* Question paper leaks
+## Screenshots
 
-Skillo aims to solve these challenges through intelligent assessment and verification mechanisms.
+| Give an exam to a whole class | Track the syllabus and its questions |
+|:---:|:---:|
+| ![A teacher assigning an exam to a class](docs/screenshots/teacher-class.png) | ![The syllabus page, with taught topics and question coverage](docs/screenshots/teacher-syllabus.png) |
 
----
+| A student's class and its exams |
+|:---:|
+| ![A student's class page with one finished and one open exam](docs/screenshots/student-class.png) |
 
-## Key Features
+## Features
 
-### Offline-First Examination Engine
+### For teachers
 
-* Conduct examinations without continuous internet connectivity.
-* Enables secure assessments even in low-connectivity environments.
-* Reduces infrastructure requirements for institutions.
+- **Question bank:** multiple-choice, short and long answers, with Excel import, version history and optional AI generation.
+- **Syllabus:** import topics, tick them as taught, and see which ones still need questions.
+- **Exam blueprints:** choose how many questions you want per topic and difficulty, and Skillo picks them from the bank.
+- **Classes:** students join with a 6-character code, and you give an exam to the whole class at once.
+- **Live exam room:** follow everyone's progress, open a student's camera and microphone, answer questions, add time or end the exam.
+- **Marking and results:** mark written answers with suggested marks, then choose when students see results and how much they can review.
+- **Reports:** see how the class and each topic are doing, and download it as an Excel file.
 
-### AI-Powered Proctoring
+### For students
 
-* Webcam monitoring (BlazeFace face detection)
-* Gaze estimation & head-pose tracking
-* Phone / second-device detection
-* Multiple person detection
-* Voice & screen monitoring
-* Suspicious behavior analysis
-* Automated flag generation & violation scoring
+- **Security check and device test** before the exam, so problems show up early.
+- **Answers saved as they work.** If the connection drops, they stay on the device and are sent when it returns.
+- **Questions to the teacher** during the exam.
+- **Results and practice:** review finished exams and practise with questions the teacher shares.
 
-### Second Device Detection
+### For administrators
 
-* Detects unauthorized devices present during examinations.
-* Alerts invigilators about potential cheating attempts.
+- **People:** approve teachers, invite a whole list at once and manage accounts.
+- **Institutions, departments and exam rules** for everyone.
+- **Announcements** and an **activity log**.
 
-### AI-Assisted Cheating Detection
+### Proctoring
 
-* Behavioral typing analysis
-* Response pattern analysis
-* Detection of unusually generated or copied answers
+| Skillo notices | How |
+|---|---|
+| No face, several faces, or looking away | Face detection on the webcam (BlazeFace) |
+| A phone or a second laptop | Object detection on the webcam (COCO-SSD) |
+| Leaving the tab, window or full screen | Browser events |
+| Copy, paste and developer tools | Browser events |
 
-### Voice Understanding Verification
+Each event is graded by how serious it is and adds to a risk score. The teacher decides what it means and can dismiss false alarms. These are signals for a person to check, not proof of cheating.
 
-* Students verbally explain selected answers.
-* AI evaluates conceptual understanding and consistency.
+### Account security
 
-### Adaptive Assessment Engine
+Email confirmation, two-step sign-in with an authenticator app, account lockout after repeated wrong passwords, and limits on sign-in attempts. Google and Apple sign-in are optional.
 
-* Dynamically adjusts question difficulty based on performance.
-* Provides a more accurate measure of student capability.
+## Quick start
 
-### Zero-Knowledge Question Paper Generation
+You need [Docker](https://docs.docker.com/get-docker/).
 
-* Generates unique yet equivalent question papers for every student.
-* Eliminates risks associated with paper leaks.
+1. Get the code:
 
-### Intelligence Profile Generation
+   ```bash
+   git clone https://github.com/RutujaaaPathak/Skillo.git
+   cd Skillo
+   ```
 
-* Creates skill-based performance profiles.
-* Provides insights beyond traditional marks and grades.
+2. Copy `.env.example` to `.env`. Run this twice, and use the results for `SECRET_KEY` and `POSTGRES_PASSWORD`:
 
-### Class Management System
+   ```bash
+   docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_hex(32))"
+   ```
 
-* Teachers create classes with unique 6-character codes.
-* Students join classes using the code.
-* Assign exams to entire classes at once.
-* Choose whether students who join later get the exam too.
-* Students with another exam at that time are named, so nobody is double-booked.
+3. Start Skillo, then make the first administrator:
 
-### Evaluation & Reports
+   ```bash
+   docker compose up -d --build
+   docker compose exec backend python create_admin.py
+   ```
 
-* Mark written answers question by question, with suggested marks.
-* See each exam's results as a class list.
-* Choose when students see their result: right away, or once you publish it.
-* Choose what they can look back at: the score, their answers, or the correct answers too.
-* Reports show how the class and each topic are doing, and download as an Excel file.
+4. Open http://localhost and sign in on the Admin tab.
 
-### Syllabus Management
+[DEPLOY.md](DEPLOY.md) covers putting it online with https, using it on a local network, backups and updates.
 
-* Organize topics by subject, unit, and chapter, or import a whole syllabus at once.
-* See which topics have no questions, or only a few, and generate questions for them.
-* Tick topics as taught, with progress for each unit.
+> [!NOTE]
+> Browsers only allow the camera and microphone on an `https://` address, or on `localhost`. Students on other computers therefore need the https setup in DEPLOY.md.
 
-### Teacher Control Room
+## Development
 
-* Live examination monitoring dashboard.
-* Real-time alerts and analytics.
-* Centralized examination management.
+You need Python 3.12 and Node.js 22.12 or newer. Without Docker, Skillo uses a local SQLite file, so there is no database to install.
 
----
+**Backend**, at http://localhost:8000:
 
-## System Architecture
-
-```text
-Student Device
-      │
-      ▼
-Offline Exam Engine
-      │
-      ├── AI Proctoring Module
-      ├── Behavioral Analytics Module
-      ├── Voice Verification Module
-      ├── Adaptive Testing Engine
-      └── Anti-Cheating Engine
-      │
-      ▼
-Backend Services
-      │
-      ▼
-Teacher Control Room & Analytics Dashboard
+```bash
+cd Backend
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --reload
 ```
 
-## Tech Stack
+**Frontend**, at http://localhost:5173, in a second terminal:
 
-### Frontend
+```bash
+cd Frontend
+npm install
+cp .env.example .env
+npm run dev
+```
 
-* React.js
-* JavaScript (JSX)
-* Tailwind CSS v4
-* Vite
+To make an administrator, run `python create_admin.py` in `Backend` once the backend has started.
 
-### Backend
+### Settings
 
-* Python 3.12
-* FastAPI
-* SQLAlchemy ORM
-* Pydantic v2
+Docker reads `.env` in the main folder. Without Docker, the backend reads `Backend/.env`. The example files explain every setting. These matter most:
 
-### Database
+| Setting | What it does |
+|---|---|
+| `SECRET_KEY` | Signs the sign-in tokens. Use a long random value. |
+| `SITE_URL` | The address people open (Docker only). |
+| `DATABASE_URL` | SQLite or PostgreSQL (without Docker only). |
+| `SMTP_...` | Sends confirmation and password emails. Without it, an administrator confirms each person. |
+| `GROQ_API_KEY` or `OPENAI_API_KEY` | Turns on AI question generation. Optional. |
+| `TURN_SECRET` | Live video between different networks, such as from home. See [coturn/README.md](coturn/README.md). |
 
-* SQLite (development) / PostgreSQL (production)
+To move from SQLite to PostgreSQL, follow the steps at the top of [`copy_to_postgres.py`](Backend/copy_to_postgres.py).
 
-Set `DATABASE_URL` in `Backend/.env` to choose one. Skillo creates its tables when it starts. To move existing SQLite data to PostgreSQL, follow the steps at the top of `Backend/copy_to_postgres.py`.
+### Tests
 
-To run the tests on PostgreSQL, set `TEST_DATABASE_URL` to an empty database whose name ends in `_test`. The tests delete everything in it.
+```bash
+cd Backend
+pip install pytest
+python -m pytest
+```
 
-### AI & ML
+The tests use a temporary SQLite database and never touch your data. To run them on PostgreSQL, set `TEST_DATABASE_URL` to an empty database whose name ends in `_test`. **They delete everything in it.**
 
-* OpenAI / LLM integration (AI question generation, equivalent variants)
-* Behavioral analytics models
-* BlazeFace face detection (TensorFlow.js)
-* Gaze estimation algorithms
-* Proctoring algorithms
+For the frontend, `npm run build` checks that it builds.
 
-### Deployment
+## Architecture
 
-* Docker Compose: see `DEPLOY.md`
-* coturn, optional, for live video between networks: see `coturn/README.md`
+```mermaid
+flowchart LR
+    S["Student's browser<br/>exam, face and phone detection"]
+    T["Teacher's or admin's browser"]
+    W["Caddy<br/>web pages, https"]
+    B["FastAPI backend<br/>exams, marking, live room"]
+    D[("PostgreSQL<br/>or SQLite")]
+    R["coturn relay<br/>(optional)"]
 
----
+    S --> W
+    T --> W
+    W --> B
+    B --> D
+    S <-. "live video (WebRTC)" .-> T
+    S <-. "when a direct link is blocked" .-> R
+    R <-.-> T
+```
 
-## Future Scope
+| Part | Built with |
+|---|---|
+| Frontend | React 19, Vite, Tailwind CSS 4, TensorFlow.js |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2, Pydantic 2 |
+| Database | PostgreSQL 17, or SQLite for development |
+| Live video | WebRTC, with coturn as an optional relay |
+| Deployment | Docker Compose, Caddy |
 
-* Multi-language examination support
-* Advanced AI-generated answer detection
-* Industry-ready skill certification profiles
-* Interview readiness assessment
-* Nationwide examination ecosystem
-* Blockchain-based credential verification
+```text
+Skillo/
+├── Backend/
+│   ├── app/
+│   │   ├── core/          settings, sign-in, security
+│   │   ├── models/        database tables
+│   │   ├── routes/        API addresses
+│   │   ├── schemas/       what requests and replies contain
+│   │   └── services/      the rules: exams, grading, classes, proctoring
+│   └── tests/
+├── Frontend/
+│   └── src/
+│       ├── components/    shared parts of the pages
+│       ├── hooks/         camera, detection and live video
+│       ├── pages/         student, teacher, admin and sign-in pages
+│       └── services/      calls to the backend
+├── coturn/                video relay setup
+├── demo/                  start a practice copy on Windows
+├── docs/                  launch video and screenshots
+├── compose.yaml           runs everything with Docker
+└── DEPLOY.md              deployment guide
+```
 
----
+## Roadmap
 
-## Vision
+These are planned and **not finished yet**:
 
-To build a secure, intelligent, and future-ready assessment ecosystem that evaluates true knowledge, protects academic integrity, and empowers institutions with meaningful learning insights.
-
----
+- [ ] Full exams without internet. Today a short break is fine, but signing in, starting an exam and loading the detection models need a connection.
+- [ ] Adaptive difficulty that follows how the student is doing
+- [ ] A different but equal paper for every student
+- [ ] Students explaining their answers aloud, to check understanding
+- [ ] Detection of AI-written answers
+- [ ] More languages
 
 ## Team
 
-Developed for an International Hackathon FARAWAY 2026 .
-* Harsh gahankar (lead) -> Frontend and UI/IX developer
-* Aanchal Jain -> Frontend Developer
-* Shrey Ruparel -> AI/ML engineer 
-* Rutuja Pathak -> Backend Developer
-* Omkar Wayal -> Backend Developer and Deployment Expert
+Built for the international hackathon FARAWAY 2026.
+
+| Name | Role |
+|---|---|
+| **Harsh Gahankar** (lead) | Frontend and UI/UX |
+| **Aanchal Jain** | Frontend |
+| **Shrey Ruparel** | AI/ML |
+| **Rutuja Pathak** | Backend |
+| **Omkar Wayal** | Backend and deployment |
+
+## Contributing
+
+Found a problem or have an idea? [Open an issue](https://github.com/RutujaaaPathak/Skillo/issues). For a change, make a branch, run the tests, and open a pull request to `main`.
+
+## License
+
+Skillo does not have a license yet. Until one is added, please ask the team before reusing the code.
 
 ---
 
-### "Verifying Knowledge, Not Just Answers."
+<div align="center"><em>Verifying knowledge, not just answers.</em></div>
