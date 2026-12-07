@@ -1,0 +1,7 @@
+# .env points the pages at a developer's own computer. In the image they use
+# the address they were opened from.
+.env
+.env.*
+
+node_modules/
+dist/

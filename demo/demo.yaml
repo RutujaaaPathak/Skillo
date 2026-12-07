@@ -1,0 +1,16 @@
+# The practice copy of Skillo, for showing it to people. It has its own data,
+# sends no email and uses no AI service. start-demo.cmd starts it.
+services:
+  web:
+    environment:
+      SITE_URL: https://${DEMO_IP}:8443
+    ports: !override ["8443:8443"]
+  backend:
+    environment:
+      FRONTEND_URL: https://${DEMO_IP}:8443
+      CORS_ORIGINS: '["https://${DEMO_IP}:8443"]'
+      SMTP_HOST: ""
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""

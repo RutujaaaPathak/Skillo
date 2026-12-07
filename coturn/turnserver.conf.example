@@ -1,0 +1,48 @@
+# coturn settings for Skillo. Steps: README.md in this folder.
+# Change the three lines marked CHANGE. Never put the real secret in Git.
+
+# CHANGE: the relay's own name
+realm=turn.example.org
+
+# CHANGE: the server's public IP address. If the server only has a private
+# address itself (most cloud servers), write public/private, like
+# external-ip=203.0.113.10/10.0.0.5
+external-ip=203.0.113.10
+
+# CHANGE: a long random value, the same as TURN_SECRET in Backend/.env
+use-auth-secret
+static-auth-secret=CHANGE-ME
+
+# Ports (open these in the firewall)
+listening-port=3478
+min-port=49160
+max-port=49999
+
+# Encrypted connections (turns:), for networks that only let web-like traffic
+# out. Remove the # when you have a certificate for the relay's name.
+#tls-listening-port=5349
+#cert=/etc/letsencrypt/live/turn.example.org/fullchain.pem
+#pkey=/etc/letsencrypt/live/turn.example.org/privkey.pem
+
+fingerprint
+stale-nonce=600
+no-multicast-peers
+no-cli
+
+# The relay must not be a way into private networks.
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=240.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+# If you wrote public/private above, allow the server's own private address, or
+# a student and a teacher who both use the relay cannot reach each other.
+#allowed-peer-ip=10.0.0.5
